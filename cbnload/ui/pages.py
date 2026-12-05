@@ -13,6 +13,7 @@ from PySide6.QtWidgets import (
 
 from .. import VERSION
 from ..manager import DownloadManager
+from ..i18n import tr
 from ..models import (
     CANCELLED, DONE, FAILED, PAUSED, QUEUED, RUNNING, DownloadQueue, Schedule,
     Task, human_size, human_speed,
@@ -355,9 +356,9 @@ class QueueCard(QFrame):
             f"color: {self.theme.warning if self.queue.paused else self.theme.success};"
             "background: transparent; font-size: 10px; font-weight: 700;"
         )
-        bits = [f"{active} waiting", f"{done} done"]
+        bits = [f"{active} {tr('waiting')}", f"{done} {tr('done')}"]
         if failed:
-            bits.append(f"{failed} failed")
+            bits.append(f"{failed} {tr('failed')}")
         if speed:
             bits.append(human_speed(speed))
         self.meta.setText("   ·   ".join(bits))
@@ -706,7 +707,7 @@ class AboutPage(BasePage):
             ("video", "Media engine", "yt-dlp with format selection, playlists and subtitles."),
             ("queue", "Queues", "Concurrency, priority, pause/resume, persisted across restarts."),
             ("clock", "Scheduler", "One-off, daily and weekday runs that survive a hidden window."),
-            ("palette", "Themes", "Five palettes applied live, saved automatically."),
+            ("palette", "Themes", "Ten palettes applied live, saved automatically."),
             ("shield", "Integrity", "ffprobe container checks and optional full decode."),
         ]
         grid = QHBoxLayout()

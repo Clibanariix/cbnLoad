@@ -1,12 +1,12 @@
-"""Theme manager: five curated palettes compiled into one stylesheet.
+"""Theme manager: ten curated palettes compiled into one stylesheet.
 
 Changing the theme re-generates the QSS and re-polishes every widget, so the
-whole window (including the logo and progress gradients) switches live with
-no restart.
+whole window (dialogs included, the logo and progress gradients) switches live
+with no restart.
 """
 from __future__ import annotations
 
-from dataclasses import asdict, dataclass, fields
+from dataclasses import dataclass
 from typing import Dict, List
 
 from PySide6.QtGui import QColor, QPalette
@@ -43,52 +43,111 @@ class Theme:
 
 
 THEMES: Dict[str, Theme] = {
+    # 1 ── the brand purple, pulled from the logo
     "mocha": Theme(
-        key="mocha", name="Velvet Mocha", subtitle="Catppuccin Mocha · بنفش قلقلی",
+        key="mocha", name="بنفش چسی", subtitle="بنفش برند · Catppuccin بنفش قلقلی",
         light=False,
-        bg="#1e1e2e", sidebar="#181825", surface="#2a2a3c", surface_alt="#313244",
-        border="#353549", text="#cdd6f4", muted="#a6adc8",
-        accent="#cba6f7", accent_hover="#b4befe", accent_text="#1e1e2e",
-        success="#a6e3a1", warning="#f9e2af", danger="#f38ba8",
+        bg="#16121d", sidebar="#110d17", surface="#1f1a2b", surface_alt="#2a2339",
+        border="#3a3048", text="#ece6f6", muted="#a69bb8",
+        accent="#a855f7", accent_hover="#c084fc", accent_text="#140a20",
+        success="#4ade80", warning="#fbbf24", danger="#fb7185",
+        sidebar_text="#a99cc0",
     ),
+    # 2 ── free as wings, white on air
     "sky": Theme(
-        key="sky", name="Sky White", subtitle="Light · سفید آسمون",
+        key="sky", name="سفید مثل بال‌های آزادی",
+        subtitle="آزاد مثل بال · Light",
         light=True,
-        bg="#ffffff", sidebar="#f5f8fc", surface="#f8fafc", surface_alt="#eef3f9",
-        border="#e2e8f0", text="#0f172a", muted="#64748b",
-        accent="#0ea5e9", accent_hover="#38bdf8", accent_text="#ffffff",
-        success="#16a34a", warning="#d97706", danger="#e11d48",
-        sidebar_text="#475569",
+        bg="#fdfcff", sidebar="#f5f2fb", surface="#fbf9ff", surface_alt="#f0ebfa",
+        border="#e4dcf2", text="#12101a", muted="#6c6180",
+        accent="#8b5cf6", accent_hover="#a78bfa", accent_text="#ffffff",
+        success="#15803d", warning="#b45309", danger="#be123c",
+        sidebar_text="#4a405c",
     ),
+    # 3 ── crimson spring
     "crimson": Theme(
-        key="crimson", name="Crimson Spring", subtitle="Dark red · قرمز بهاران خون",
+        key="crimson", name="قرمز بهاران خون",
+        subtitle="قرمز بهاری · Dark",
         light=False,
-        bg="#0d0407", sidebar="#140509", surface="#1d0a11", surface_alt="#2a0d18",
-        border="#3a1220", text="#ffe9ee", muted="#c9a1ad",
+        bg="#100407", sidebar="#150508", surface="#20090f", surface_alt="#2d0d16",
+        border="#40141f", text="#ffe9ee", muted="#c9a1ad",
         accent="#f43f5e", accent_hover="#fb7185", accent_text="#1a0509",
         success="#4ade80", warning="#fbbf24", danger="#fb7185",
     ),
+    # 4 ── void black, redesigned: true black with a violet breath
     "amoled": Theme(
-        key="amoled", name="Void Black", subtitle="AMOLED · مشکی مشکی",
+        key="amoled", name="مشکی مشکی", subtitle="سیاه مطلق · Void",
         light=False,
-        bg="#000000", sidebar="#000000", surface="#0a0a0a", surface_alt="#151515",
-        border="#232323", text="#ffffff", muted="#9a9a9a",
-        accent="#22d3ee", accent_hover="#67e8f9", accent_text="#001014",
-        success="#4ade80", warning="#facc15", danger="#f87171",
-        sidebar_text="#8b8b8b",
+        bg="#000000", sidebar="#000000", surface="#08070c", surface_alt="#12111a",
+        border="#211f2d", text="#f7f4ff", muted="#8b8799",
+        accent="#8b5cf6", accent_hover="#a78bfa", accent_text="#07030f",
+        success="#4ade80", warning="#facc15", danger="#fb7185",
+        sidebar_text="#898593",
     ),
+    # 5 ── the liberty emerald
     "liberty": Theme(
-        key="liberty", name="Liberty", subtitle="Signature · آزادی",
+        key="liberty", name="زمرّد رها", subtitle="سبز آزادی · Dark",
         light=False,
-        bg="#06120f", sidebar="#040d0b", surface="#0d1f1a", surface_alt="#132b24",
+        bg="#05120f", sidebar="#040d0b", surface="#0c1f1a", surface_alt="#122b24",
         border="#1d3a30", text="#e9f7f1", muted="#8fb3a6",
         accent="#2dd4bf", accent_hover="#f5c76a", accent_text="#04140f",
         success="#4ade80", warning="#f5c76a", danger="#fb7185",
         sidebar_text="#7fa79a",
     ),
+    # 6 ── desert gold
+    "gold": Theme(
+        key="gold", name="طلای کویر", subtitle="طلای گرم · Dark",
+        light=False,
+        bg="#16120a", sidebar="#100d07", surface="#221b10", surface_alt="#2e2416",
+        border="#413320", text="#fbf3e4", muted="#bfae91",
+        accent="#f5b942", accent_hover="#fcd34d", accent_text="#1a1206",
+        success="#86efac", warning="#fcd34d", danger="#fb7185",
+        sidebar_text="#b5a488",
+    ),
+    # 7 ── lotus pink
+    "lotus": Theme(
+        key="lotus", name="نیلوفری", subtitle="گل نیلوفر · Dark",
+        light=False,
+        bg="#150f22", sidebar="#100b1a", surface="#20182f", surface_alt="#2b203f",
+        border="#3b2b53", text="#f6ecff", muted="#b2a0cb",
+        accent="#ec4899", accent_hover="#f472b6", accent_text="#1b0713",
+        success="#4ade80", warning="#fbbf24", danger="#fb7185",
+        sidebar_text="#a795c1",
+    ),
+    # 8 ── northern moonlight
+    "moonlight": Theme(
+        key="moonlight", name="مهتاب شمال", subtitle="ماه آبی · Dark",
+        light=False,
+        bg="#0b1116", sidebar="#070c10", surface="#131c24", surface_alt="#1b2731",
+        border="#28374a", text="#e8f2fa", muted="#8fa6b8",
+        accent="#7dd3fc", accent_hover="#bae6fd", accent_text="#040d14",
+        success="#4ade80", warning="#fcd34d", danger="#fb7185",
+        sidebar_text="#8ba2b4",
+    ),
+    # 9 ── saffron smoke
+    "saffron": Theme(
+        key="saffron", name="زعفران و دود", subtitle="زعفران دودی · Dark",
+        light=False,
+        bg="#17120d", sidebar="#120e09", surface="#241c14", surface_alt="#31261b",
+        border="#463624", text="#fbf2e6", muted="#c0aa8f",
+        accent="#f59e0b", accent_hover="#fbbf24", accent_text="#1a1004",
+        success="#86efac", warning="#fbbf24", danger="#fb7185",
+        sidebar_text="#b8a186",
+    ),
+    # 10 ── persian gulf
+    "gulf": Theme(
+        key="gulf", name="اقیانوس پارس", subtitle="آبی خلیج · Dark",
+        light=False,
+        bg="#04121a", sidebar="#030d14", surface="#071f2c", surface_alt="#0b2b3a",
+        border="#123a4d", text="#e4f6ff", muted="#87b3c4",
+        accent="#22d3ee", accent_hover="#38bdf8", accent_text="#031219",
+        success="#4ade80", warning="#fbbf24", danger="#fb7185",
+        sidebar_text="#84aec0",
+    ),
 }
 
-THEME_ORDER = ["mocha", "sky", "crimson", "amoled", "liberty"]
+THEME_ORDER = ["mocha", "sky", "crimson", "amoled", "liberty",
+               "gold", "lotus", "moonlight", "saffron", "gulf"]
 
 
 def get_theme(key: str) -> Theme:
@@ -97,14 +156,14 @@ def get_theme(key: str) -> Theme:
 
 def build_qss(t: Theme) -> str:
     soft_accent = QColor(t.accent)
-    soft_accent.setAlpha(40)
+    soft_accent.setAlpha(46)
     softer_accent = QColor(t.accent)
-    softer_accent.setAlpha(20)
+    softer_accent.setAlpha(22)
     track = QColor(t.text)
     track.setAlpha(18)
     return f"""
 * {{
-    font-family: "Segoe UI Variable Text", "Segoe UI", "Inter", sans-serif;
+    font-family: "Vazirmatn", "Segoe UI Variable Text", "Segoe UI", "Tahoma", "Inter", sans-serif;
     outline: none;
 }}
 QWidget {{
@@ -114,6 +173,13 @@ QWidget {{
 QMainWindow, QWidget#Root {{
     background: {t.bg};
 }}
+QDialog, QMessageBox, QFileDialog, QInputDialog {{
+    background: {t.bg};
+    color: {t.text};
+}}
+QDialog QWidget {{
+    background: transparent;
+}}
 QWidget#Sidebar {{
     background: {t.sidebar};
     border-right: 1px solid {t.border};
@@ -121,13 +187,13 @@ QWidget#Sidebar {{
 QLabel {{
     background: transparent;
 }}
-QLabel[role="h1"] {{ font-size: 26px; font-weight: 700; letter-spacing: -0.4px; }}
+QLabel[role="h1"] {{ font-size: 26px; font-weight: 780; letter-spacing: -0.4px; }}
 QLabel[role="h2"] {{ font-size: 17px; font-weight: 650; }}
-QLabel[role="card-title"] {{ font-size: 15px; font-weight: 600; }}
+QLabel[role="card-title"] {{ font-size: 15px; font-weight: 640; }}
 QLabel[role="muted"] {{ color: {t.muted}; font-size: 12px; }}
 QLabel[role="small"] {{ color: {t.muted}; font-size: 11px; }}
-QLabel[role="brand"] {{ font-size: 19px; font-weight: 750; letter-spacing: -0.3px; }}
-QLabel[role="stat"] {{ font-size: 22px; font-weight: 700; }}
+QLabel[role="brand"] {{ font-size: 19px; font-weight: 760; letter-spacing: -0.3px; }}
+QLabel[role="stat"] {{ font-size: 22px; font-weight: 720; }}
 QLabel[role="chip"] {{
     background: {softer_accent.name(QColor.HexArgb)};
     color: {t.accent};
@@ -162,7 +228,7 @@ QPushButton {{
     font-size: 12px;
     font-weight: 600;
 }}
-QPushButton:hover {{ background: {QColor(t.accent).lighter(160 if not t.light else 240).name() if False else t.surface_alt}; border-color: {t.accent}; }}
+QPushButton:hover {{ border-color: {t.accent}; color: {t.text}; }}
 QPushButton:pressed {{ background: {softer_accent.name(QColor.HexArgb)}; }}
 QPushButton:disabled {{ color: {t.muted}; border-color: {t.border}; background: transparent; }}
 QPushButton[variant="accent"] {{
@@ -299,8 +365,8 @@ QHeaderView::section {{
 }}
 
 QListWidget {{ background: transparent; border: none; }}
-QListWidget::item {{ border-radius: 9px; padding: 8px; }}
-QListWidget::item:selected {{ background: {soft_accent.name(QColor.HexArgb)}; color: {t.accent}; }}
+QListWidget::item {{ border-radius: 9px; padding: 6px; }}
+QListWidget::item:selected {{ background: {soft_accent.name(QColor.HexArgb)}; color: {t.text}; }}
 
 QSplitter::handle {{ background: {t.border}; }}
 

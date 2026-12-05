@@ -135,10 +135,11 @@ class SettingsPageTests(unittest.TestCase):
         self.assertEqual(self.app.property("theme_key"), "mocha")
 
     def test_media_controls_exist(self):
-        texts = " ".join(button.text() for button in self.page.findChildren(QPushButton))
-        self.assertIn("Re-check", texts)
-        self.assertIn("Browse", texts)
+        self.assertEqual(len(self.page.theme_previews), 10)
         self.assertTrue(self.page.runtime_status.text())
+        self.assertTrue(self.page.runtime_status.text().strip() != "Not tested")
+        self.assertGreaterEqual(len(self.page.findChildren(QPushButton)), 3)
+        self.assertIsNotNone(self.page.test_btn.parentWidget())
 
     def test_proxy_test_reenables_button(self):
         self.page._test_proxy()

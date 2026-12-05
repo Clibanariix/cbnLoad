@@ -34,6 +34,50 @@ _BROWSER_KEYS = {
 
 COOKIE_BROWSERS = ["Off", "Chrome", "Edge", "Firefox", "Brave", "Chromium", "Opera", "Vivaldi"]
 
+# Some sites hand out a media URL that only answers to a request carrying the
+# page's own Referer/Origin. Supplying them is a normal-request fix, nothing
+# more exotic than what a browser sends.
+_SITE_HEADERS: Dict[str, Dict[str, str]] = {
+    "pornhub.com": {
+        "Referer": "https://www.pornhub.com/",
+        "Origin": "https://www.pornhub.com",
+        "Accept-Language": "en-US,en;q=0.9",
+    },
+    "pornhubpremium.com": {
+        "Referer": "https://www.pornhubpremium.com/",
+        "Origin": "https://www.pornhubpremium.com",
+    },
+    "xhcdn.com": {
+        "Referer": "https://www.pornhub.com/",
+        "Origin": "https://www.pornhub.com",
+    },
+    "phncdn.com": {
+        "Referer": "https://www.pornhub.com/",
+        "Origin": "https://www.pornhub.com",
+    },
+    "xvideos.com": {
+        "Referer": "https://www.xvideos.com/",
+    },
+}
+
+_BROWSER_UA = ("Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 "
+               "(KHTML, like Gecko) Chrome/124.0.0.0 Safari/537.36")
+
+
+def _site_headers(url: str) -> Dict[str, str]:
+    host = ""
+    try:
+        from urllib.parse import urlparse
+        host = (urlparse(url).hostname or "").lower()
+    except Exception:
+        return {}
+    for needle, headers in _SITE_HEADERS.items():
+        if host.endswith(needle) or needle in host:
+            merged = {"User-Agent": _BROWSER_UA}
+            merged.update(headers)
+            return merged
+    return {}
+
 
 @dataclass(frozen=True)
 class MediaOptions:
@@ -273,6 +317,9 @@ def probe_media(url: str, proxies: Optional[dict] = None, ffmpeg_dir: str = "",
     media = media or MediaOptions()
     opts = _base_opts(proxies, ffmpeg_dir, sink, media)
     opts.update({"skip_download": True, "noplaylist": True})
+    headers = _site_headers(url)
+    if headers:
+        opts["http_headers"] = headers
     try:
         with yt_dlp.YoutubeDL(opts) as ydl:
             info = ydl.extract_info(url, download=False)
@@ -300,6 +347,9 @@ def probe_playlist(url: str, proxies: Optional[dict] = None, ffmpeg_dir: str = "
         "ignoreerrors": True,
         "playlistend": limit,
     })
+    headers = _site_headers(url)
+    if headers:
+        opts["http_headers"] = headers
     try:
         with yt_dlp.YoutubeDL(opts) as ydl:
             info = ydl.extract_info(url, download=False)
@@ -339,12 +389,22 @@ def playlist_entries(info: Dict[str, Any]) -> List[Dict[str, Any]]:
         url = _entry_url(entry)
         if not url:
             continue
+        video_id = entry.get("id") if isinstance(entry.get("id"), str) else ""
+        thumb = entry.get("thumbnail") or ""
+        if not thumb:
+            thumbs = entry.get("thumbnails") or []
+            if thumbs:
+                thumb = (thumbs[-1] or {}).get("url") or ""
+        if not thumb and re.fullmatch(r"[A-Za-z0-9_-]{11}", video_id or ""):
+            thumb = f"https://i.ytimg.com/vi/{video_id}/mqdefault.jpg"
         clean.append({
             "title": entry.get("title") or f"Video {len(clean) + 1}",
             "url": url,
             "duration": entry.get("duration") or 0,
             "uploader": entry.get("uploader") or entry.get("channel") or "",
             "index": len(clean) + 1,
+            "id": video_id,
+            "thumbnail": thumb,
         })
     return clean
 
@@ -448,6 +508,7 @@ class YtDlpEngine:
     def download(self, url: str, folder: str, quality: int = 1080,
                  audio_only: bool = False, audio_format: str = "mp3",
                  subtitles: str = "Off", outtmpl: str = "%(title)s.%(ext)s",
+                 merge_container: str = "auto",
                  on_progress: Optional[ProgressFn] = None,
                  on_status: Optional[Callable[[str], None]] = None,
                  on_info: Optional[Callable[[Dict[str, Any]], None]] = None) -> tuple[str, Dict[str, Any]]:
@@ -484,6 +545,9 @@ class YtDlpEngine:
                 hooks.append(path)
 
         opts = _base_opts(self.proxies, self.ffmpeg_dir, self.sink, self.media)
+        headers = _site_headers(url)
+        if headers:
+            opts["http_headers"] = headers
         opts.update({
             "outtmpl": os.path.join(folder, outtmpl),
             "continuedl": True,
@@ -533,6 +597,8 @@ class YtDlpEngine:
                 # with no format table; let yt-dlp pick its own best.
                 selector, container, label = "bestvideo*+bestaudio/best", None, "best available"
             opts["format"] = selector
+            if merge_container in ("mp4", "mkv"):
+                container = merge_container
             if container:
                 opts["merge_output_format"] = container
 

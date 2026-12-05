@@ -35,6 +35,7 @@ class ProxyConfig:
 class Settings:
     # Appearance
     theme: str = "mocha"
+    language: str = "fa"                 # fa | en
 
     # Storage
     download_dir: str = field(default_factory=lambda: str(default_download_dir()))
@@ -56,6 +57,10 @@ class Settings:
     default_quality: int = 1080
     audio_only: bool = False
     subtitles: str = "Off"             # Off | English | Persian
+    filename_template: str = "quality"  # plain | quality | uploader
+    merge_container: str = "auto"      # auto | mp4 | mkv
+    playlist_folder: bool = True
+    max_playlist_items: int = 500
 
     # Media extractor (YouTube and friends)
     cookies_browser: str = "Off"       # Off | Chrome | Edge | Firefox | …
@@ -70,6 +75,7 @@ class Settings:
     start_minimized: bool = False
     close_to_tray: bool = True
     notifications: bool = True
+    play_sound: bool = True
     keep_history: bool = True
     history_limit: int = 500
     ffmpeg_dir: str = ""

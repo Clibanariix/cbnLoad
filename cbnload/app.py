@@ -44,6 +44,8 @@ def main(argv: list[str] | None = None) -> int:
     app.setQuitOnLastWindowClosed(False)
 
     settings_store = SettingsStore()
+    from .i18n import is_persian
+    app.setLayoutDirection(Qt.RightToLeft if is_persian() else Qt.LeftToRight)
     theme = apply_theme(app, settings_store.settings.theme)
 
     icon_file = ASSETS_DIR / "logo.ico"

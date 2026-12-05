@@ -21,6 +21,7 @@ from .models import (
 )
 from .netutil import RateLimiter
 from .settings import SettingsStore
+from .sound import play_completion
 from .store import StateStore
 from .tools import ffmpeg_path, ffprobe_path, resolved_dir, verify_media, verify_plain_file
 
@@ -298,7 +299,11 @@ class DownloadManager(QObject):
             task.progress = 100.0
             task.speed = 0.0
             task.finished = time.time()
-            task.total = task.total or (os.path.getsize(output) if os.path.isfile(output) else 0)
+            # The real size on disk, never the last progress tick: a merged
+            # video+audio job reports the last stream, not the final file.
+            if os.path.isfile(output):
+                task.total = os.path.getsize(output)
+            task.total = task.total or 0
             task.downloaded = task.total
             self.log_message.emit(
                 f"Done: {task.display_title} · {human_size(task.total)} · "
@@ -306,6 +311,7 @@ class DownloadManager(QObject):
             )
             if settings.notifications:
                 self.notified.emit("Download complete", task.display_title)
+            play_completion(bool(getattr(settings, "play_sound", True)))
         except Exception as exc:  # noqa: BLE001 - surfaced to the UI
             task.speed = 0.0
             if cancel.is_set():
@@ -388,6 +394,26 @@ class DownloadManager(QObject):
         task.filename = os.path.basename(output)
         return output, checksum
 
+    def _template_for(self, task: Task, quality: int, audio_only: bool) -> str:
+        """Output name pattern.
+
+        The quality marker is what keeps a 480p file from shadowing a new 1080p
+        download of the same video: yt-dlp skips a file that already exists, so
+        without it a re-download silently keeps the old, smaller one.
+        """
+        settings = self.settings.settings
+        if task.filename and "%(" in task.filename:
+            return task.filename
+        pref = str(getattr(settings, "filename_template", "quality") or "quality")
+        quality_tag = "" if (audio_only or pref == "plain") else " [%(height)sp]"
+        if pref == "uploader" and not audio_only:
+            base = f"%(uploader)s - %(title)s{quality_tag}.%(ext)s"
+        else:
+            base = f"%(title)s{quality_tag}.%(ext)s"
+        if task.playlist and task.index:
+            base = f"{task.index:03d} - {safe_name(task.title, 'video')}{quality_tag}.%(ext)s"
+        return base
+
     def _run_media(self, task: Task, folder: str, cancel: threading.Event) -> tuple[str, str]:
         settings = self.settings.settings
         ffmpeg_ok = bool(ffmpeg_path(settings.ffmpeg_dir))
@@ -403,9 +429,7 @@ class DownloadManager(QObject):
             speed_limit_kbps=0,     # global limiter is enforced in the direct engine
             media=MediaOptions.from_settings(settings),
         )
-        template = task.filename or "%(title)s.%(ext)s"
-        if task.playlist and task.index:
-            template = f"{task.index:03d} - {safe_name(task.title, 'video')}.%(ext)s"
+        template = self._template_for(task, quality, audio_only)
 
         def progress(got: int, total: int, speed: float, pct: float) -> None:
             task.downloaded = got
@@ -432,6 +456,7 @@ class DownloadManager(QObject):
         output, info = engine.download(
             task.url, folder, quality=quality, audio_only=audio_only,
             subtitles=task.subtitles, outtmpl=template,
+            merge_container=str(getattr(settings, "merge_container", "auto") or "auto"),
             on_progress=progress, on_status=status, on_info=got_info,
         )
         if not audio_only:
@@ -454,7 +479,8 @@ class DownloadManager(QObject):
                     self.log_message.emit(f"{os.path.basename(output)}: {detail}")
         from .engines.ytdlp_engine import write_sidecars
         if task.save_description or task.save_metadata:
-            written = write_sidecars(info, output, True, True)
+            written = write_sidecars(info, output, task.save_description,
+                                     task.save_metadata)
             for path in written:
                 self.log_message.emit(f"Saved {os.path.basename(path)}")
         task.filename = os.path.basename(output)

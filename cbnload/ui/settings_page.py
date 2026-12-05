@@ -13,6 +13,7 @@ from PySide6.QtWidgets import (
 )
 
 from ..engines import COOKIE_BROWSERS, js_runtime_status
+from ..i18n import LANGUAGES, apply_tree, current_language, tr
 from ..logger import log
 from ..manager import DownloadManager
 from ..netutil import test_proxy
@@ -30,7 +31,7 @@ class ThemePreview(QFrame):
     def __init__(self, theme: Theme, selected: bool, parent=None) -> None:
         super().__init__(parent)
         self.theme_data = theme
-        self.setFixedHeight(104)
+        self.setFixedHeight(116)
         self.setMinimumWidth(120)
         self.setMaximumWidth(240)
         self.setSizePolicy(QSizePolicy.Expanding, QSizePolicy.Fixed)
@@ -58,7 +59,8 @@ class ThemePreview(QFrame):
         layout.addWidget(preview)
 
         name = QLabel(theme.name)
-        name.setStyleSheet(f"font-weight: 700; font-size: 12px; color: {theme.text if not theme.light else '#0f172a'};")
+        name.setWordWrap(True)
+        name.setStyleSheet(f"font-weight: 700; font-size: 11px; color: {theme.text if not theme.light else '#0f172a'};")
         layout.addWidget(name)
 
         # The card itself carries the theme's own surface so the picker previews it.
@@ -74,6 +76,7 @@ class ThemePreview(QFrame):
 
 class SettingsPage(BasePage):
     theme_selected = Signal(str)
+    language_selected = Signal(str)
     proxy_tested = Signal(bool, str)
 
     def __init__(self, manager: DownloadManager, theme: Theme, parent=None) -> None:
@@ -94,6 +97,7 @@ class SettingsPage(BasePage):
 
         self._build_appearance()
         self._build_downloads()
+        self._build_naming()
         self._build_media()
         self._build_speed()
         self._build_network()
@@ -103,6 +107,7 @@ class SettingsPage(BasePage):
         self.body_layout.addStretch(1)
 
         self.proxy_tested.connect(self._on_proxy_tested)
+        apply_tree(self)
 
     # --------------------------------------------------------------- helpers
     def _card(self, title: str, subtitle: str = "") -> Card:
@@ -179,13 +184,30 @@ class SettingsPage(BasePage):
     # ------------------------------------------------------------ appearance
     def _build_appearance(self) -> None:
         card = self._card("Appearance", "Themes apply instantly — no restart, saved automatically.")
-        grid = QHBoxLayout()
+
+        language = QComboBox()
+        for label, code in LANGUAGES:
+            language.addItem(label, code)
+        index = language.findData(current_language() or self.settings.language)
+        language.setCurrentIndex(max(0, index))
+
+        def language_changed(_index: int) -> None:
+            code = language.currentData() or "fa"
+            self.settings.language = code
+            self.settings_store.save()
+            self.language_selected.emit(code)
+
+        language.currentIndexChanged.connect(language_changed)
+        self._row(card, "Language", language,
+                  "The whole interface flips the moment you pick it.")
+
+        grid = QGridLayout()
         grid.setSpacing(10)
         self.theme_previews = []
-        for key in THEME_ORDER:
+        for position, key in enumerate(THEME_ORDER):
             preview = ThemePreview(THEMES[key], key == self.settings.theme)
             preview.clicked.connect(self._choose_theme)
-            grid.addWidget(preview, 1)
+            grid.addWidget(preview, position // 5, position % 5)
             self.theme_previews.append(preview)
         card.body.addLayout(grid)
 
@@ -237,6 +259,8 @@ class SettingsPage(BasePage):
         card.body.addWidget(divider())
         self._toggle(card, "Save video description", "save_description",
                      "Writes a .description.txt next to every video.")
+        self._toggle(card, "Playlist into its own folder", "playlist_folder",
+                     "Every playlist gets a folder named after it.")
         self._toggle(card, "Save metadata", "save_metadata",
                      "Writes title, date, tags and source as .metadata.json.")
         self._toggle(card, "Audio only", "audio_only",
@@ -245,6 +269,31 @@ class SettingsPage(BasePage):
                      "ffprobe container and stream checks after each download.")
         self.deep_switch = self._toggle(card, "Deep verify (decode whole file)", "deep_verify",
                                         "Slower, but catches damaged streams.")
+
+    # --------------------------------------------------------------- naming
+    def _build_naming(self) -> None:
+        card = self._card("Naming & folders",
+                          "How files are named and where playlists land.")
+        naming = QComboBox()
+        for label, key in (("Plain title", "plain"), ("Title [quality]", "quality"),
+                           ("Uploader - title", "uploader")):
+            naming.addItem(label, key)
+        naming.setCurrentIndex(max(0, naming.findData(self.settings.filename_template)))
+        naming.currentIndexChanged.connect(
+            lambda _i: self._set("filename_template", naming.currentData()))
+        self._row(card, "File name", naming,
+                  "The quality tag keeps a 480p file from masking a new 1080p download.")
+
+        merge = QComboBox()
+        for label, key in (("Automatic", "auto"), ("MP4", "mp4"), ("MKV", "mkv")):
+            merge.addItem(label, key)
+        merge.setCurrentIndex(max(0, merge.findData(self.settings.merge_container)))
+        merge.currentIndexChanged.connect(
+            lambda _i: self._set("merge_container", merge.currentData()))
+        self._row(card, "Merge container", merge,
+                  "Video and audio streams are remuxed into this container.")
+
+        self._spin(card, "Playlist items to load", "max_playlist_items", 20, 5000)
 
     # ---------------------------------------------------------------- media
     def _build_media(self) -> None:
@@ -306,8 +355,7 @@ class SettingsPage(BasePage):
 
     def _refresh_runtime_status(self) -> None:
         ok, message = js_runtime_status()
-        self.runtime_status.setText(
-            ("● " if ok else "● ") + message)
+        self.runtime_status.setText("● " + tr(message))
         self.runtime_status.setStyleSheet(
             f"color: {self.theme.success if ok else self.theme.warning}; font-size: 11px;")
 
@@ -490,6 +538,8 @@ class SettingsPage(BasePage):
         self._toggle(card, "Close to tray", "close_to_tray",
                      "Keep queues and schedules running after the window closes.")
         self._toggle(card, "Desktop notifications", "notifications")
+        self._toggle(card, "Play a sound when a download finishes", "play_sound",
+                     "A short chime plays as soon as a file lands on disk.")
         self._spin(card, "History entries to keep", "history_limit", 50, 5000)
 
     # ----------------------------------------------------------------- tools
@@ -525,19 +575,22 @@ class SettingsPage(BasePage):
         ff = ffmpeg_path(self.settings.ffmpeg_dir)
         probe = ffprobe_path(self.settings.ffmpeg_dir)
         if ff and probe:
-            self.ffmpeg_status.setText(f"● FFmpeg ready · {os.path.dirname(ff)}")
+            self.ffmpeg_status.setText(f"● {tr('FFmpeg ready')} · {os.path.dirname(ff)}")
             self.ffmpeg_status.setStyleSheet(f"color: {self.theme.success}; font-size: 11px;")
         elif ff:
-            self.ffmpeg_status.setText("● FFmpeg found, ffprobe missing — integrity checks disabled.")
+            self.ffmpeg_status.setText("● " + tr("FFmpeg found, ffprobe missing — integrity checks disabled."))
             self.ffmpeg_status.setStyleSheet(f"color: {self.theme.warning}; font-size: 11px;")
         else:
-            self.ffmpeg_status.setText("● FFmpeg not found — merging and verification unavailable.")
+            self.ffmpeg_status.setText("● " + tr("FFmpeg not found — merging and verification unavailable."))
             self.ffmpeg_status.setStyleSheet(f"color: {self.theme.danger}; font-size: 11px;")
 
     # ---------------------------------------------------------------- common
     def _set(self, attr: str, value) -> None:
         setattr(self.settings, attr, value)
         self.settings_store.save()
+
+    def retranslate(self) -> None:
+        apply_tree(self)
 
     def refresh_theme(self, theme: Theme) -> None:
         super().refresh_theme(theme)

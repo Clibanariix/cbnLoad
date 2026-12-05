@@ -12,6 +12,8 @@ from PySide6.QtGui import (
 
 from ..themes import Theme
 
+_ASSET_CACHE: dict[int, "QPixmap"] = {}
+
 
 def draw_logo(painter: QPainter, rect: QRectF, theme: Theme) -> None:
     painter.setRenderHint(QPainter.Antialiasing, True)
@@ -58,7 +60,23 @@ def draw_logo(painter: QPainter, rect: QRectF, theme: Theme) -> None:
 
 
 def logo_pixmap(size: int = 64, theme: Theme | None = None) -> QPixmap:
+    """The shipped mark when available, the drawn fallback otherwise."""
+    from ..paths import asset
     from ..themes import get_theme
+    key = int(size)
+    cached = _ASSET_CACHE.get(key)
+    if cached is not None:
+        return cached
+    path = asset("logo.png")
+    if path:
+        source = QPixmap(path)
+        if not source.isNull():
+            ratio = 2.0
+            scaled = source.scaled(int(size * ratio), int(size * ratio),
+                                   Qt.KeepAspectRatio, Qt.SmoothTransformation)
+            scaled.setDevicePixelRatio(ratio)
+            _ASSET_CACHE[key] = scaled
+            return scaled
     local = theme or get_theme("mocha")
     ratio = 2.0
     pixmap = QPixmap(int(size * ratio), int(size * ratio))
@@ -71,6 +89,12 @@ def logo_pixmap(size: int = 64, theme: Theme | None = None) -> QPixmap:
 
 
 def logo_icon(theme: Theme, size: int = 64) -> QIcon:
+    from ..paths import asset
+    path = asset("logo.ico") or asset("logo.png")
+    if path:
+        source = QPixmap(path)
+        if not source.isNull():
+            return QIcon(source)
     icon = QIcon()
     for s in (16, 24, 32, 48, 64, 128, 256):
         icon.addPixmap(logo_pixmap(s, theme))

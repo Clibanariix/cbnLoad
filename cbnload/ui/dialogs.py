@@ -7,7 +7,8 @@ from datetime import datetime, timedelta
 from typing import Any, Dict, List, Optional
 
 from PySide6 import QtCore
-from PySide6.QtCore import QDateTime, Qt, Signal
+from PySide6.QtCore import QDateTime, QSize, Qt, Signal
+from PySide6.QtGui import QIcon, QImage, QPixmap
 from PySide6.QtWidgets import (
     QCheckBox, QComboBox, QDateTimeEdit, QDialog, QFileDialog, QFrame,
     QGridLayout, QHBoxLayout, QLabel, QLineEdit, QListWidget, QListWidgetItem,
@@ -17,6 +18,7 @@ from PySide6.QtWidgets import (
 
 from ..engines import probe_media, probe_url
 from ..engines.ytdlp_engine import MediaOptions, playlist_entries, probe_playlist
+from ..i18n import apply_tree
 from ..models import (
     DownloadQueue, Schedule, Task, human_size, safe_name,
 )
@@ -65,6 +67,7 @@ class AddDownloadDialog(BaseDialog):
     preview_ready = Signal(str, str)
     preview_failed = Signal(str)
     preview_finished = Signal()
+    thumb_ready = Signal(object)
 
     def __init__(self, store: StateStore, settings: SettingsStore, theme: Theme,
                  parent: Optional[QWidget] = None, default_queue: str = "") -> None:
@@ -122,6 +125,12 @@ class AddDownloadDialog(BaseDialog):
         info_layout.addWidget(self.info_bar)
         self.info_card.body.addLayout(info_layout)
         self.root.addWidget(self.info_card)
+        self.info_thumb = QLabel()
+        self.info_thumb.setFixedSize(148, 84)
+        self.info_thumb.setStyleSheet("border-radius: 9px; border: 1px solid palette(mid);")
+        self.info_thumb.hide()
+        self.root.addWidget(self.info_thumb)
+        self.thumb_ready.connect(self._apply_thumb)
 
         grid = QGridLayout()
         grid.setHorizontalSpacing(12)
@@ -228,6 +237,7 @@ class AddDownloadDialog(BaseDialog):
         self.preview_failed.connect(self._apply_error)
         self.preview_finished.connect(self._preview_done)
         self.url_edit.returnPressed.connect(self._accept)
+        apply_tree(self)
 
     # ------------------------------------------------------------- helpers
     def _fill_queues(self, selected: str = "") -> None:
@@ -289,6 +299,9 @@ class AddDownloadDialog(BaseDialog):
                     return
                 info = probe_media(url, settings.proxy_list(),
                                    settings.ffmpeg_dir, media=media)
+                thumb = info.get("thumbnail") or ""
+                if thumb:
+                    self._load_thumbnail(thumb)
                 size = info.get("filesize") or info.get("filesize_approx") or 0
                 bits = [info.get("uploader") or info.get("channel") or "",
                         f"{int(info.get('duration') or 0) // 60}:{int(info.get('duration') or 0) % 60:02d}",
@@ -303,6 +316,28 @@ class AddDownloadDialog(BaseDialog):
 
         self._probe_thread = threading.Thread(target=worker, daemon=True)
         self._probe_thread.start()
+
+    def _load_thumbnail(self, url: str) -> None:
+        def worker() -> None:
+            try:
+                import requests
+                from ..netutil import USER_AGENT
+                resp = requests.get(url, timeout=12, headers={"User-Agent": USER_AGENT})
+                if resp.status_code == 200 and resp.content:
+                    image = QImage()
+                    if image.loadFromData(resp.content):
+                        self.thumb_ready.emit(image)
+            except Exception:
+                pass
+
+        threading.Thread(target=worker, daemon=True).start()
+
+    @QtCore.Slot(object)  # type: ignore[name-defined]
+    def _apply_thumb(self, image) -> None:
+        pixmap = QPixmap.fromImage(image).scaled(
+            148, 84, Qt.KeepAspectRatioByExpanding, Qt.SmoothTransformation)
+        self.info_thumb.setPixmap(pixmap)
+        self.info_thumb.show()
 
     @QtCore.Slot(str, str)  # type: ignore[name-defined]
     def _apply_info(self, title: str, meta: str) -> None:
@@ -410,6 +445,7 @@ def urlparse_host(url: str) -> str:
 class PlaylistDialog(BaseDialog):
     entries_loaded = Signal(object, str)
     load_failed = Signal(str)
+    thumb_row_ready = Signal(int, object)
 
     def __init__(self, store: StateStore, settings: SettingsStore, theme: Theme,
                  url: str, parent: Optional[QWidget] = None) -> None:
@@ -419,6 +455,7 @@ class PlaylistDialog(BaseDialog):
         self.url = url
         self.selected_tasks: List[Task] = []
         self._entries: List[Dict[str, Any]] = []
+        self._collection = "Playlist"
 
         heading = QLabel("Choose videos")
         heading.setProperty("role", "h1")
@@ -438,10 +475,13 @@ class PlaylistDialog(BaseDialog):
         self.root.addWidget(self.bar)
 
         self.list = QListWidget()
-        self.list.setMinimumHeight(280)
+        self.list.setMinimumHeight(300)
+        self.list.setIconSize(QSize(96, 54))
+        self.list.setSpacing(2)
         self.root.addWidget(self.list)
         self.entries_loaded.connect(self._apply_entries)
         self.load_failed.connect(self._apply_error)
+        self.thumb_row_ready.connect(self._apply_row_thumb)
 
         row = QHBoxLayout()
         self.select_all = QCheckBox("Select all")
@@ -457,6 +497,7 @@ class PlaylistDialog(BaseDialog):
         row.addWidget(cancel)
         row.addWidget(self.add_btn)
         self.root.addLayout(row)
+        apply_tree(self)
 
     def _load(self) -> None:
         url = self.url_edit.text().strip()
@@ -471,6 +512,7 @@ class PlaylistDialog(BaseDialog):
         def worker() -> None:
             try:
                 info = probe_playlist(url, settings.proxy_list(), settings.ffmpeg_dir,
+                                      limit=max(1, int(getattr(settings, "max_playlist_items", 500) or 500)),
                                       media=MediaOptions.from_settings(settings))
                 entries = playlist_entries(info)
                 if not entries:
@@ -484,11 +526,18 @@ class PlaylistDialog(BaseDialog):
     @QtCore.Slot(object, str)  # type: ignore[name-defined]
     def _apply_entries(self, entries: List[Dict[str, Any]], name: str) -> None:
         self._entries = entries
+        self._collection = name or "Playlist"
         self.list.clear()
         for entry in entries:
-            item = QListWidgetItem(f"{entry['index']:02d}   {entry['title']}")
+            duration = int(entry.get("duration") or 0)
+            clock = f"{duration // 60}:{duration % 60:02d}" if duration else ""
+            label = f"{entry['index']:02d}   {entry['title']}"
+            if clock:
+                label += f"   ·   {clock}"
+            item = QListWidgetItem(label)
             item.setFlags(item.flags() | Qt.ItemIsUserCheckable)
             item.setCheckState(Qt.Checked)
+            item.setSizeHint(QSize(0, 60))
             item.setData(Qt.UserRole, entry)
             self.list.addItem(item)
         self.status.setText(f"{len(entries)} videos in “{name}”.")
@@ -496,6 +545,38 @@ class PlaylistDialog(BaseDialog):
         self.bar.set_value(100)
         self.load_btn.setEnabled(True)
         self.select_all.setChecked(True)
+        threading.Thread(target=self._fetch_thumbnails, args=(entries,), daemon=True).start()
+
+    def _fetch_thumbnails(self, entries: List[Dict[str, Any]]) -> None:
+        """Pull each entry's poster so the list is recognisable at a glance."""
+        from ..netutil import USER_AGENT
+        try:
+            import requests
+        except Exception:
+            return
+        session = requests.Session()
+        session.headers.update({"User-Agent": USER_AGENT})
+        for row, entry in enumerate(entries):
+            url = entry.get("thumbnail") or ""
+            if not url:
+                continue
+            try:
+                resp = session.get(url, timeout=12)
+                if resp.status_code != 200 or not resp.content:
+                    continue
+                image = QImage()
+                if image.loadFromData(resp.content):
+                    self.thumb_row_ready.emit(row, image)
+            except Exception:
+                continue
+
+    @QtCore.Slot(int, object)  # type: ignore[name-defined]
+    def _apply_row_thumb(self, row: int, image) -> None:
+        if row < 0 or row >= self.list.count():
+            return
+        pixmap = QPixmap.fromImage(image).scaled(
+            96, 54, Qt.KeepAspectRatioByExpanding, Qt.SmoothTransformation)
+        self.list.item(row).setIcon(QIcon(pixmap))
 
     @QtCore.Slot(str)  # type: ignore[name-defined]
     def _apply_error(self, message: str) -> None:
@@ -510,7 +591,15 @@ class PlaylistDialog(BaseDialog):
 
     def _accept(self) -> None:
         settings = self.settings_store.settings
-        root = os.path.join(str(settings.ensure_download_dir()), "Playlists")
+        named = safe_name(self._collection, "Playlist")
+        base = os.path.join(str(settings.ensure_download_dir()), "Playlists")
+        # Each playlist lives in a folder carrying its own name.
+        if getattr(settings, "playlist_folder", True):
+            root = os.path.join(base, named)
+            label = named
+        else:
+            root = base
+            label = ""
         checked = [self.list.item(i).data(Qt.UserRole) for i in range(self.list.count())
                    if self.list.item(i).checkState() == Qt.Checked]
         if not checked:
@@ -523,8 +612,9 @@ class PlaylistDialog(BaseDialog):
                 quality=settings.default_quality,
                 save_description=settings.save_description,
                 save_metadata=settings.save_metadata,
-                playlist=os.path.basename(root), index=entry["index"],
+                playlist=label, index=entry["index"],
                 uploader=entry.get("uploader", ""), duration=entry.get("duration", 0),
+                thumbnail=entry.get("thumbnail", ""),
             ))
         self.accept()
 
@@ -565,6 +655,7 @@ class QueueDialog(BaseDialog):
         footer.addWidget(cancel)
         footer.addWidget(save)
         self.root.addLayout(footer)
+        apply_tree(self)
 
     def _accept(self) -> None:
         name = self.name_edit.text().strip()
@@ -640,6 +731,7 @@ class ScheduleDialog(BaseDialog):
         footer.addWidget(cancel)
         footer.addWidget(save)
         self.root.addLayout(footer)
+        apply_tree(self)
 
     def _accept(self) -> None:
         url = self.url_edit.text().strip()

@@ -11,6 +11,7 @@ from PySide6.QtWidgets import (
 )
 
 from .. import APP_NAME, VERSION
+from ..i18n import apply_tree, set_language, tr
 from ..manager import DownloadManager
 from ..models import human_speed
 from ..settings import SettingsStore
@@ -97,7 +98,7 @@ class Sidebar(QFrame):
         self.refresh_theme(self.theme)
 
     def set_speed(self, bps: float) -> None:
-        self.speed.setText(f"{human_speed(bps)} total" if bps else "Idle")
+        self.speed.setText(f"{human_speed(bps)} {tr('total')}" if bps else tr("Idle"))
 
     def refresh_theme(self, theme: Theme) -> None:
         self.theme = theme
@@ -117,9 +118,10 @@ class MainWindow(QMainWindow):
         self.theme = get_theme(self.settings.theme)
         self._quitting = False
         self._tray_hint_shown = False
+        set_language(self.settings.language or "fa")
 
         self.manager = DownloadManager(store, settings_store, self)
-        self.setWindowTitle(f"{APP_NAME} — Download Manager")
+        self.setWindowTitle(f"{APP_NAME} — {tr('Media Downloader')}")
         self.setMinimumSize(1020, 700)
         self.resize(1200, 800)
         self.setWindowIcon(logo_icon(self.theme))
@@ -154,6 +156,7 @@ class MainWindow(QMainWindow):
         self.sidebar.new_download.connect(self.open_new_download)
         self.home.new_btn.clicked.connect(self.open_new_download)
         self.settings_page.theme_selected.connect(self.set_theme)
+        self.settings_page.language_selected.connect(self.set_language)
         self.manager.notified.connect(self._notify)
         self.manager.overall_speed.connect(self.sidebar.set_speed)
         self.manager.schedules_changed.connect(self._sync_scheduler)
@@ -163,6 +166,7 @@ class MainWindow(QMainWindow):
 
         self._build_tray()
         self._restore_geometry()
+        apply_tree(self)
         self._navigate(0)
 
         from ..scheduler import SchedulerService
@@ -177,18 +181,18 @@ class MainWindow(QMainWindow):
         self.tray = QSystemTrayIcon(logo_icon(self.theme), self)
         self.tray.setToolTip(f"{APP_NAME} {VERSION}")
         menu = QMenu()
-        show_action = QAction("Show window", self)
-        show_action.triggered.connect(self._show_window)
-        pause_action = QAction("Pause all", self)
-        pause_action.triggered.connect(self.manager.pause_all)
-        resume_action = QAction("Resume all", self)
-        resume_action.triggered.connect(self.manager.resume_all)
-        quit_action = QAction("Quit", self)
-        quit_action.triggered.connect(self._quit)
-        for action in (show_action, pause_action, resume_action):
+        self.action_show = QAction("Show window", self)
+        self.action_show.triggered.connect(self._show_window)
+        self.action_pause = QAction("Pause all", self)
+        self.action_pause.triggered.connect(self.manager.pause_all)
+        self.action_resume = QAction("Resume all", self)
+        self.action_resume.triggered.connect(self.manager.resume_all)
+        self.action_quit = QAction("Quit", self)
+        self.action_quit.triggered.connect(self._quit)
+        for action in (self.action_show, self.action_pause, self.action_resume):
             menu.addAction(action)
         menu.addSeparator()
-        menu.addAction(quit_action)
+        menu.addAction(self.action_quit)
         self.tray.setContextMenu(menu)
         self.tray.activated.connect(self._tray_activated)
         self.tray.show()
@@ -204,9 +208,10 @@ class MainWindow(QMainWindow):
 
     def _notify(self, title: str, message: str) -> None:
         if self.settings.notifications:
-            self.toasts.push(title, message)
+            localised = tr(title)
+            self.toasts.push(localised, message)
             if self.tray.isVisible() and not self.isVisible():
-                self.tray.showMessage(title, message, QSystemTrayIcon.Information, 4000)
+                self.tray.showMessage(localised, message, QSystemTrayIcon.Information, 4000)
 
     # -------------------------------------------------------------- routing
     def _navigate(self, index: int) -> None:
@@ -247,6 +252,22 @@ class MainWindow(QMainWindow):
     def _sync_scheduler(self) -> None:
         # SchedulerService reads the same store, so a signal is enough.
         pass
+
+    # ------------------------------------------------------------- language
+    def set_language(self, code: str) -> None:
+        set_language(code)
+        self.settings.language = code
+        self.settings_store.save()
+        app = QApplication.instance()
+        if app is not None:
+            app.setLayoutDirection(Qt.RightToLeft if code == "fa" else Qt.LeftToRight)
+        apply_tree(self)
+        for action, source in (
+            (self.action_show, "Show window"), (self.action_pause, "Pause all"),
+            (self.action_resume, "Resume all"), (self.action_quit, "Quit"),
+        ):
+            action.setText(tr(source))
+        self.setWindowTitle(f"{APP_NAME} — {tr('Media Downloader')}")
 
     # ---------------------------------------------------------------- theme
     def set_theme(self, key: str) -> None:

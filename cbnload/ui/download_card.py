@@ -10,6 +10,7 @@ from PySide6.QtWidgets import (
     QFrame, QHBoxLayout, QLabel, QSizePolicy, QVBoxLayout, QWidget,
 )
 
+from ..i18n import tr
 from ..models import (
     CANCELLED, DONE, FAILED, PAUSED, QUEUED, RUNNING, Task, human_eta,
     human_size, human_speed,
@@ -125,7 +126,7 @@ class DownloadCard(QFrame):
 
     def update_from(self, task: Task, queue_name: str = "") -> None:
         self.title.setText(task.display_title)
-        self.status.setText(task.status)
+        self.status.setText(tr(task.status))
         self.subtitle.setText(self._subtitle(task, queue_name))
         self.error.setVisible(task.status == FAILED and bool(task.error))
         if task.error:
@@ -152,29 +153,29 @@ class DownloadCard(QFrame):
             pieces = [f"{task.progress:.0f}%",
                       human_size(task.downloaded) + (" / " + human_size(task.total) if task.total else ""),
                       human_speed(task.speed),
-                      "ETA " + human_eta(task.eta) if task.eta else ""]
+                      f"{tr('ETA')} " + human_eta(task.eta) if task.eta else ""]
             self.meta.setText("   ·   ".join(p for p in pieces if p))
         elif task.status == DONE:
             self.bar.set_indeterminate(False)
             self.bar.set_value(100)
-            self.meta.setText(f"{human_size(task.total)}   ·   saved to {task.folder}"
+            self.meta.setText(f"{human_size(task.total)}   ·   {tr('saved to')} {task.folder}"
                               if task.folder else human_size(task.total))
         elif task.status == FAILED:
             self.bar.set_indeterminate(False)
             self.bar.set_value(0)
-            self.meta.setText("Failed — retry from the card menu")
+            self.meta.setText(tr("Failed — retry from the card menu"))
         elif task.status == PAUSED:
             self.bar.set_indeterminate(False)
             self.bar.set_value(task.progress)
-            self.meta.setText(f"Paused at {task.progress:.0f}%   ·   {human_size(task.downloaded)}")
+            self.meta.setText(f"{tr('Paused')} {task.progress:.0f}%   ·   {human_size(task.downloaded)}")
         else:
             self.bar.set_indeterminate(False)
             self.bar.set_value(0)
-            self.meta.setText("Waiting for a slot")
+            self.meta.setText(tr("Waiting for a slot"))
 
         busy = task.status in (RUNNING, QUEUED)
         self.btn_toggle.set_icon_name("pause" if busy else "play")
-        self.btn_toggle.setToolTip("Pause" if busy else "Resume")
+        self.btn_toggle.setToolTip(tr("Pause" if busy else "Resume"))
         self.btn_open.setEnabled(bool(task.output))
         self._task_status = task.status
 
