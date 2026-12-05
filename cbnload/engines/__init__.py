@@ -2,6 +2,11 @@
 from __future__ import annotations
 
 from .direct import DirectDownloader, probe_url
-from .ytdlp_engine import YtDlpEngine, probe_media
+from .ytdlp_engine import (
+    COOKIE_BROWSERS, MediaOptions, YtDlpEngine, js_runtime_status, probe_media,
+)
 
-__all__ = ["DirectDownloader", "probe_url", "YtDlpEngine", "probe_media"]
+__all__ = [
+    "DirectDownloader", "probe_url", "YtDlpEngine", "probe_media",
+    "MediaOptions", "COOKIE_BROWSERS", "js_runtime_status",
+]

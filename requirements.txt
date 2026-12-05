@@ -2,3 +2,9 @@
 PySide6-Essentials>=6.5
 yt-dlp>=2025.1.1
 requests>=2.31
+
+# SOCKS5 proxies (Settings -> Proxy)
+PySocks>=1.7
+
+# Browser impersonation for sites that block plain HTTP clients (PornHub etc.)
+curl-cffi>=0.7

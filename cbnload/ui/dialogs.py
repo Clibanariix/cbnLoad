@@ -16,7 +16,7 @@ from PySide6.QtWidgets import (
 )
 
 from ..engines import probe_media, probe_url
-from ..engines.ytdlp_engine import playlist_entries, probe_playlist
+from ..engines.ytdlp_engine import MediaOptions, playlist_entries, probe_playlist
 from ..models import (
     DownloadQueue, Schedule, Task, human_size, safe_name,
 )
@@ -61,6 +61,10 @@ class AddDownloadDialog(BaseDialog):
     """Collects a URL plus its destination route."""
 
     MODES = [("Auto", "auto"), ("Video", "video"), ("Audio only", "audio"), ("File", "file")]
+
+    preview_ready = Signal(str, str)
+    preview_failed = Signal(str)
+    preview_finished = Signal()
 
     def __init__(self, store: StateStore, settings: SettingsStore, theme: Theme,
                  parent: Optional[QWidget] = None, default_queue: str = "") -> None:
@@ -220,6 +224,9 @@ class AddDownloadDialog(BaseDialog):
         self.error_label.hide()
         self.root.addWidget(self.error_label)
 
+        self.preview_ready.connect(self._apply_info)
+        self.preview_failed.connect(self._apply_error)
+        self.preview_finished.connect(self._preview_done)
         self.url_edit.returnPressed.connect(self._accept)
 
     # ------------------------------------------------------------- helpers
@@ -269,6 +276,7 @@ class AddDownloadDialog(BaseDialog):
         self.info_bar.set_indeterminate(True)
         self.info_bar.show()
         settings = self.settings_store.settings
+        media = MediaOptions.from_settings(settings)
 
         def worker() -> None:
             try:
@@ -277,32 +285,24 @@ class AddDownloadDialog(BaseDialog):
                                            and not probe.content_type.startswith("text/")):
                     text = (f"{probe.content_type or 'binary'} · {human_size(probe.total)} · "
                             f"{'range' if probe.ranges else 'no range'}")
-                    self._set_info(probe.filename, text)
+                    self.preview_ready.emit(probe.filename, text)
                     return
                 info = probe_media(url, settings.proxy_list(),
-                                   self.settings_store.settings.ffmpeg_dir)
+                                   settings.ffmpeg_dir, media=media)
                 size = info.get("filesize") or info.get("filesize_approx") or 0
                 bits = [info.get("uploader") or info.get("channel") or "",
                         f"{int(info.get('duration') or 0) // 60}:{int(info.get('duration') or 0) % 60:02d}",
-                        human_size(size) if size else "size unknown"]
-                self._set_info(info.get("title") or "Untitled", " · ".join(b for b in bits if b))
+                        human_size(size) if size else "size unknown",
+                        f"{len(info.get('formats') or [])} formats"]
+                self.preview_ready.emit(info.get("title") or "Untitled",
+                                        " · ".join(b for b in bits if b))
             except Exception as exc:  # noqa: BLE001
-                self._set_error(f"Preview failed: {exc}")
+                self.preview_failed.emit(f"Preview failed: {exc}")
             finally:
-                from PySide6.QtCore import QMetaObject, Q_ARG
-                QMetaObject.invokeMethod(self, "_preview_done", Qt.QueuedConnection)
+                self.preview_finished.emit()
 
         self._probe_thread = threading.Thread(target=worker, daemon=True)
         self._probe_thread.start()
-
-    def _set_info(self, title: str, meta: str) -> None:
-        from PySide6.QtCore import QMetaObject, Q_ARG
-        QMetaObject.invokeMethod(self, "_apply_info", Qt.QueuedConnection,
-                                 Q_ARG(str, title), Q_ARG(str, meta))
-
-    def _set_error(self, message: str) -> None:
-        from PySide6.QtCore import QMetaObject, Q_ARG
-        QMetaObject.invokeMethod(self, "_apply_error", Qt.QueuedConnection, Q_ARG(str, message))
 
     @QtCore.Slot(str, str)  # type: ignore[name-defined]
     def _apply_info(self, title: str, meta: str) -> None:
@@ -408,6 +408,9 @@ def urlparse_host(url: str) -> str:
 
 # --------------------------------------------------------------- playlist
 class PlaylistDialog(BaseDialog):
+    entries_loaded = Signal(object, str)
+    load_failed = Signal(str)
+
     def __init__(self, store: StateStore, settings: SettingsStore, theme: Theme,
                  url: str, parent: Optional[QWidget] = None) -> None:
         super().__init__(parent, "Playlist picker", 680)
@@ -437,6 +440,8 @@ class PlaylistDialog(BaseDialog):
         self.list = QListWidget()
         self.list.setMinimumHeight(280)
         self.root.addWidget(self.list)
+        self.entries_loaded.connect(self._apply_entries)
+        self.load_failed.connect(self._apply_error)
 
         row = QHBoxLayout()
         self.select_all = QCheckBox("Select all")
@@ -464,18 +469,15 @@ class PlaylistDialog(BaseDialog):
         settings = self.settings_store.settings
 
         def worker() -> None:
-            from PySide6.QtCore import QMetaObject, Q_ARG
             try:
-                info = probe_playlist(url, settings.proxy_list(), settings.ffmpeg_dir)
+                info = probe_playlist(url, settings.proxy_list(), settings.ffmpeg_dir,
+                                      media=MediaOptions.from_settings(settings))
                 entries = playlist_entries(info)
                 if not entries:
                     raise RuntimeError("No downloadable videos were found in this collection.")
-                QMetaObject.invokeMethod(self, "_apply_entries", Qt.QueuedConnection,
-                                         Q_ARG(object, entries),
-                                         Q_ARG(str, info.get("title") or "Playlist"))
+                self.entries_loaded.emit(entries, info.get("title") or "Playlist")
             except Exception as exc:  # noqa: BLE001
-                QMetaObject.invokeMethod(self, "_apply_error", Qt.QueuedConnection,
-                                         Q_ARG(str, str(exc)))
+                self.load_failed.emit(str(exc))
 
         threading.Thread(target=worker, daemon=True).start()
 

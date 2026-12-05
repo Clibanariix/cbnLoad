@@ -13,7 +13,7 @@ from typing import Dict, List, Optional
 
 from PySide6.QtCore import QObject, Signal
 
-from .engines import DirectDownloader, YtDlpEngine, probe_media, probe_url
+from .engines import DirectDownloader, MediaOptions, YtDlpEngine, probe_media, probe_url
 from .logger import log
 from .models import (
     CANCELLED, DONE, FAILED, PAUSED, QUEUED, RUNNING, SCHEDULED, Task,
@@ -401,6 +401,7 @@ class DownloadManager(QObject):
             sink=lambda msg: self.log_message.emit(msg),
             cancel=cancel,
             speed_limit_kbps=0,     # global limiter is enforced in the direct engine
+            media=MediaOptions.from_settings(settings),
         )
         template = task.filename or "%(title)s.%(ext)s"
         if task.playlist and task.index:

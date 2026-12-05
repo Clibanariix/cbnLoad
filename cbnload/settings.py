@@ -57,6 +57,12 @@ class Settings:
     audio_only: bool = False
     subtitles: str = "Off"             # Off | English | Persian
 
+    # Media extractor (YouTube and friends)
+    cookies_browser: str = "Off"       # Off | Chrome | Edge | Firefox | …
+    cookies_file: str = ""             # optional Netscape cookies.txt
+    js_runtime: str = "auto"           # auto | off
+    impersonate: bool = True           # uses curl-cffi when installed
+
     # Network
     proxy: ProxyConfig = field(default_factory=ProxyConfig)
 

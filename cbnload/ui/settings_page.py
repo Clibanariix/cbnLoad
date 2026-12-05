@@ -12,6 +12,7 @@ from PySide6.QtWidgets import (
     QWidget,
 )
 
+from ..engines import COOKIE_BROWSERS, js_runtime_status
 from ..logger import log
 from ..manager import DownloadManager
 from ..netutil import test_proxy
@@ -93,6 +94,7 @@ class SettingsPage(BasePage):
 
         self._build_appearance()
         self._build_downloads()
+        self._build_media()
         self._build_speed()
         self._build_network()
         self._build_retries()
@@ -244,6 +246,71 @@ class SettingsPage(BasePage):
         self.deep_switch = self._toggle(card, "Deep verify (decode whole file)", "deep_verify",
                                         "Slower, but catches damaged streams.")
 
+    # ---------------------------------------------------------------- media
+    def _build_media(self) -> None:
+        card = self._card(
+            "YouTube & media sites",
+            "Sign-in cookies and the JavaScript runtime the extractor needs.",
+        )
+        cookies = QComboBox()
+        cookies.addItems(COOKIE_BROWSERS)
+        cookies.setCurrentText(self.settings.cookies_browser)
+        cookies.currentTextChanged.connect(lambda text: self._set("cookies_browser", text))
+        self._row(card, "Cookies from browser", cookies,
+                  "Pick the browser you are logged into YouTube with. Cookies are read "
+                  "locally and never uploaded.")
+
+        holder = QWidget()
+        holder.setMinimumWidth(380)
+        row = QHBoxLayout(holder)
+        row.setContentsMargins(0, 0, 0, 0)
+        row.setSpacing(6)
+        self.cookies_edit = QLineEdit(self.settings.cookies_file)
+        self.cookies_edit.setPlaceholderText("Optional cookies.txt")
+        self.cookies_edit.editingFinished.connect(
+            lambda: self._set("cookies_file", self.cookies_edit.text().strip()))
+        pick = QPushButton("Browse")
+        pick.clicked.connect(self._pick_cookies)
+        row.addWidget(self.cookies_edit, 1)
+        row.addWidget(pick)
+        self._row(card, "Cookies file", holder,
+                  "A Netscape cookies.txt export; used instead of the browser when set.")
+
+        card.body.addWidget(divider())
+        self._toggle(card, "Browser impersonation", "impersonate",
+                     "Impersonates a real browser (curl-cffi). Helps sites that block plain "
+                     "requests.")
+
+        runtime_row = QWidget()
+        runtime_layout = QHBoxLayout(runtime_row)
+        runtime_layout.setContentsMargins(0, 0, 0, 0)
+        runtime_layout.setSpacing(10)
+        self.runtime_status = QLabel("")
+        self.runtime_status.setProperty("role", "small")
+        self.runtime_status.setWordWrap(True)
+        recheck = QPushButton("Re-check")
+        recheck.setProperty("variant", "ghost")
+        recheck.clicked.connect(self._refresh_runtime_status)
+        runtime_layout.addWidget(self.runtime_status, 1)
+        runtime_layout.addWidget(recheck)
+        self._row(card, "JavaScript runtime", runtime_row,
+                  "Deno or Node lets yt-dlp unlock every YouTube format.")
+        self._refresh_runtime_status()
+
+    def _pick_cookies(self) -> None:
+        path, _ = QFileDialog.getOpenFileName(
+            self, "Select cookies.txt", "", "Cookies (*.txt);;All files (*.*)")
+        if path:
+            self.cookies_edit.setText(path)
+            self._set("cookies_file", path)
+
+    def _refresh_runtime_status(self) -> None:
+        ok, message = js_runtime_status()
+        self.runtime_status.setText(
+            ("● " if ok else "● ") + message)
+        self.runtime_status.setStyleSheet(
+            f"color: {self.theme.success if ok else self.theme.warning}; font-size: 11px;")
+
     def _pick_folder(self) -> None:
         folder = QFileDialog.getExistingDirectory(self, "Download folder", self.folder_edit.text())
         if folder:
@@ -363,6 +430,7 @@ class SettingsPage(BasePage):
         test_layout.setSpacing(10)
         self.proxy_status = QLabel("Not tested")
         self.proxy_status.setProperty("role", "small")
+        self.proxy_status.setWordWrap(True)
         self.test_btn = QPushButton("Test connection")
         self.test_btn.clicked.connect(self._test_proxy)
         test_layout.addWidget(self.proxy_status, 1)
@@ -385,7 +453,10 @@ class SettingsPage(BasePage):
         mode = "proxy" if self.settings.proxy.enabled else "direct connection"
 
         def worker() -> None:
-            ok, message = test_proxy(proxies if self.settings.proxy.enabled else None)
+            try:
+                ok, message = test_proxy(proxies if self.settings.proxy.enabled else None)
+            except Exception as exc:  # noqa: BLE001 - the button must always come back
+                ok, message = False, f"Proxy test failed: {exc}"
             if not self.settings.proxy.enabled:
                 message = f"Direct connection · {message}" if ok else message
             self.proxy_tested.emit(ok, message)
@@ -394,9 +465,13 @@ class SettingsPage(BasePage):
 
     def _on_proxy_tested(self, ok: bool, message: str) -> None:
         self.test_btn.setEnabled(True)
+        if self.settings.proxy.enabled and self.settings.proxy.kind == "socks5" \
+                and not ok and "PySocks" in message:
+            message += "  (SOCKS is optional; the app still works without it.)"
         self.proxy_status.setText(message)
         self.proxy_status.setStyleSheet(
             f"color: {self.theme.success if ok else self.theme.danger}; font-size: 11px;")
+        log.info("proxy test: %s — %s", "ok" if ok else "failed", message)
 
     # --------------------------------------------------------------- retries
     def _build_retries(self) -> None:
@@ -467,6 +542,7 @@ class SettingsPage(BasePage):
     def refresh_theme(self, theme: Theme) -> None:
         super().refresh_theme(theme)
         self._update_ffmpeg_status()
+        self._refresh_runtime_status()
         for preview in getattr(self, "theme_previews", []):
             t = preview.theme_data
             selected = t.key == self.settings.theme

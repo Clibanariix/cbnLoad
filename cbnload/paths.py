@@ -32,7 +32,9 @@ ASSETS_DIR = PACKAGE_DIR / "assets"
 
 
 def ensure_dirs() -> None:
-    for path in (DATA_DIR, LOG_DIR, CACHE_DIR, ASSETS_DIR):
+    # Assets ship with the app; never create the folder (a single-file build
+    # has no assets directory and should not litter one next to the script).
+    for path in (DATA_DIR, LOG_DIR, CACHE_DIR):
         path.mkdir(parents=True, exist_ok=True)
 
 

@@ -21,7 +21,7 @@ from .icons import icon, render_pixmap
 from .logo import logo_icon, logo_pixmap
 from .pages import AboutPage, HistoryPage, HomePage, QueuesPage, SchedulesPage
 from .settings_page import SettingsPage
-from .widgets import ToastHost, divider
+from .widgets import AuroraRoot, ToastHost, divider
 
 
 class Sidebar(QFrame):
@@ -94,6 +94,7 @@ class Sidebar(QFrame):
     def set_active(self, index: int) -> None:
         for i, btn in enumerate(self.nav_buttons):
             btn.setChecked(i == index)
+        self.refresh_theme(self.theme)
 
     def set_speed(self, bps: float) -> None:
         self.speed.setText(f"{human_speed(bps)} total" if bps else "Idle")
@@ -123,8 +124,8 @@ class MainWindow(QMainWindow):
         self.resize(1200, 800)
         self.setWindowIcon(logo_icon(self.theme))
 
-        root = QWidget()
-        root.setObjectName("Root")
+        root = AuroraRoot(self.theme)
+        self.aurora = root
         shell = QHBoxLayout(root)
         shell.setContentsMargins(0, 0, 0, 0)
         shell.setSpacing(0)
@@ -255,6 +256,7 @@ class MainWindow(QMainWindow):
         self.settings.theme = key
         self.settings_store.save()
         self.sidebar.refresh_theme(self.theme)
+        self.aurora.set_theme(self.theme)
         for page in self.pages:
             page.refresh_theme(self.theme)
         self.toasts.set_theme(self.theme)

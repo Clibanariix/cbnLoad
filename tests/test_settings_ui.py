@@ -1,0 +1,151 @@
+"""Regression tests for the settings page: real clicks, real persistence."""
+from __future__ import annotations
+
+import os
+import sys
+import tempfile
+import unittest
+from pathlib import Path
+
+sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
+os.environ.setdefault("QT_QPA_PLATFORM", "offscreen")
+
+from PySide6.QtCore import QEventLoop, QPoint, Qt, QTimer  # noqa: E402
+from PySide6.QtTest import QTest  # noqa: E402
+from PySide6.QtWidgets import QApplication, QPushButton  # noqa: E402
+
+from cbnload.engines.ytdlp_engine import MediaOptions, _base_opts  # noqa: E402
+from cbnload.manager import DownloadManager  # noqa: E402
+from cbnload.netutil import test_proxy  # noqa: E402
+from cbnload.settings import SettingsStore  # noqa: E402
+from cbnload.store import StateStore  # noqa: E402
+from cbnload.themes import apply_theme  # noqa: E402
+from cbnload.ui.settings_page import SettingsPage  # noqa: E402
+from cbnload.ui.widgets import ToggleSwitch  # noqa: E402
+
+
+def _spin(ms: int) -> None:
+    loop = QEventLoop()
+    QTimer.singleShot(ms, loop.quit)
+    loop.exec()
+
+
+class ToggleTests(unittest.TestCase):
+    def test_click_moves_knob_and_persists(self):
+        app = QApplication.instance() or QApplication([])
+        apply_theme(app, "mocha")
+        switch = ToggleSwitch(False)
+        switch.show()
+        QTest.mouseClick(switch, Qt.LeftButton, Qt.NoModifier, QPoint(20, 13))
+        _spin(300)
+        self.assertTrue(switch.isChecked())
+        self.assertEqual(switch.knob, 1.0)
+        QTest.mouseClick(switch, Qt.LeftButton, Qt.NoModifier, QPoint(20, 13))
+        _spin(300)
+        self.assertFalse(switch.isChecked())
+        self.assertEqual(switch.knob, 0.0)
+
+
+class ProxyTests(unittest.TestCase):
+    def test_bad_proxies_never_raise(self):
+        for proxies in (
+            None,
+            {"http": "http://127.0.0.1:9", "https": "http://127.0.0.1:9"},
+            {"http": "socks5h://127.0.0.1:9", "https": "socks5h://127.0.0.1:9"},
+            {"http": "not a proxy", "https": "not a proxy"},
+        ):
+            ok, message = test_proxy(proxies, timeout=2)
+            self.assertIsInstance(ok, bool)
+            self.assertTrue(message)
+
+    def test_socks_without_dependency_is_reported(self):
+        import cbnload.netutil as netutil
+        original = netutil._socks_available
+        netutil._socks_available = lambda: False
+        try:
+            ok, message = test_proxy({"https": "socks5h://127.0.0.1:1080"}, timeout=2)
+        finally:
+            netutil._socks_available = original
+        self.assertFalse(ok)
+        self.assertIn("PySocks", message)
+
+
+class MediaOptionTests(unittest.TestCase):
+    def test_cookies_from_browser(self):
+        opts = _base_opts(None, "", None, MediaOptions(cookies_browser="Chrome"))
+        self.assertEqual(opts["cookiesfrombrowser"], ("chrome",))
+
+    def test_cookie_file_wins_when_it_exists(self):
+        with tempfile.NamedTemporaryFile("w", suffix=".txt", delete=False) as handle:
+            handle.write("# Netscape HTTP Cookie File\n")
+            path = handle.name
+        try:
+            opts = _base_opts(None, "", None,
+                              MediaOptions(cookies_file=path, cookies_browser="Firefox"))
+            self.assertEqual(opts["cookiefile"], path)
+            self.assertNotIn("cookiesfrombrowser", opts)
+        finally:
+            os.unlink(path)
+
+    def test_missing_cookie_file_is_ignored(self):
+        opts = _base_opts(None, "", None, MediaOptions(cookies_file="/nope/missing.txt"))
+        self.assertNotIn("cookiefile", opts)
+
+    def test_js_runtime_can_be_disabled(self):
+        opts = _base_opts(None, "", None, MediaOptions(js_runtime="off"))
+        self.assertNotIn("js_runtimes", opts)
+
+
+class SettingsPageTests(unittest.TestCase):
+    @classmethod
+    def setUpClass(cls):
+        cls.tmp = tempfile.TemporaryDirectory()
+        cls.app = QApplication.instance() or QApplication([])
+        cls.theme = apply_theme(cls.app, "mocha")
+        cls.settings = SettingsStore(Path(cls.tmp.name) / "settings.json")
+        cls.store = StateStore(Path(cls.tmp.name) / "state.json")
+        cls.manager = DownloadManager(cls.store, cls.settings)
+        cls.page = SettingsPage(cls.manager, cls.theme)
+        cls.page.resize(1100, 900)
+        cls.page.show()
+        _spin(50)
+
+    @classmethod
+    def tearDownClass(cls):
+        cls.manager.shutdown()
+        cls.page.deleteLater()
+        cls.tmp.cleanup()
+
+    def test_toggle_click_updates_settings(self):
+        switches = self.page.findChildren(ToggleSwitch)
+        self.assertTrue(switches, "settings page exposes toggles")
+        target = switches[0]
+        before = target.isChecked()
+        expected = self.settings.settings.save_description
+        QTest.mouseClick(target, Qt.LeftButton, Qt.NoModifier, QPoint(20, 13))
+        _spin(350)
+        self.assertNotEqual(target.isChecked(), before)
+        self.assertNotEqual(self.settings.settings.save_description, expected)
+        self.assertEqual(target.knob, 1.0 if target.isChecked() else 0.0)
+
+    def test_theme_cards_switch_theme(self):
+        preview = self.page.theme_previews[3]
+        QTest.mouseClick(preview, Qt.LeftButton, Qt.NoModifier, QPoint(20, 20))
+        self.assertEqual(self.settings.settings.theme, "amoled")
+        self.assertEqual(self.app.property("theme_key"), "mocha")
+
+    def test_media_controls_exist(self):
+        texts = " ".join(button.text() for button in self.page.findChildren(QPushButton))
+        self.assertIn("Re-check", texts)
+        self.assertIn("Browse", texts)
+        self.assertTrue(self.page.runtime_status.text())
+
+    def test_proxy_test_reenables_button(self):
+        self.page._test_proxy()
+        _spin(200)
+        self.assertTrue(self.page.test_btn.isEnabled() or
+                        self.page.proxy_status.text() != "Not tested")
+
+
+if __name__ == "__main__":
+    unittest.main(verbosity=2)

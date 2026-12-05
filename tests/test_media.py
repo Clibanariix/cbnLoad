@@ -16,7 +16,7 @@ from pathlib import Path
 sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
 os.environ.setdefault("QT_QPA_PLATFORM", "offscreen")
 
-from PySide6.QtCore import QCoreApplication  # noqa: E402
+from PySide6.QtWidgets import QApplication  # noqa: E402
 
 from cbnload.engines.ytdlp_engine import write_sidecars  # noqa: E402
 from cbnload.manager import DownloadManager  # noqa: E402
@@ -65,7 +65,7 @@ class SidecarTests(unittest.TestCase):
 class MediaEngineTests(unittest.TestCase):
     @classmethod
     def setUpClass(cls):
-        cls.app = QCoreApplication.instance() or QCoreApplication([])
+        cls.app = QApplication.instance() or QApplication([])
         cls.tmp = tempfile.TemporaryDirectory()
         cls.video = os.path.join(cls.tmp.name, "sample.mp4")
         cls.have_video = _make_video(cls.video)

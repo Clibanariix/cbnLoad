@@ -1,12 +1,16 @@
 """Reusable UI atoms: cards, stats, toggles, gradient progress, toasts."""
 from __future__ import annotations
 
+import math
 from typing import Optional
 
 from PySide6.QtCore import (
-    QEasingCurve, QPoint, QPropertyAnimation, QRectF, QSize, Qt, QTimer, Signal,
+    Property, QEasingCurve, QPoint, QPropertyAnimation, QRectF, QSize, Qt, QTimer,
+    Signal,
 )
-from PySide6.QtGui import QColor, QFont, QLinearGradient, QPainter, QPainterPath, QPen
+from PySide6.QtGui import (
+    QColor, QFont, QLinearGradient, QPainter, QPainterPath, QPen, QRadialGradient,
+)
 from PySide6.QtWidgets import (
     QApplication, QFrame, QGraphicsDropShadowEffect, QHBoxLayout, QLabel,
     QPushButton, QSizePolicy, QVBoxLayout, QWidget,
@@ -91,21 +95,30 @@ class ToggleSwitch(QWidget):
         return self._pos
 
     def set_knob(self, value: float) -> None:
-        self._pos = value
+        self._pos = float(value)
         self.update()
 
-    knob = property(get_knob, set_knob)
+    # A real Qt property: QPropertyAnimation only drives properties that exist
+    # in the meta-object, so a plain Python ``property`` never moves the knob.
+    knob = Property(float, get_knob, set_knob)
 
     def isChecked(self) -> bool:  # noqa: N802 - Qt naming
         return self._checked
 
-    def setChecked(self, checked: bool) -> None:  # noqa: N802
+    def setChecked(self, checked: bool, animate: bool = True) -> None:  # noqa: N802
         if self._checked == checked:
+            if not animate:
+                self.set_knob(1.0 if checked else 0.0)
             return
         self._checked = checked
+        target = 1.0 if checked else 0.0
+        if not animate or not self.isVisible():
+            self._anim.stop()
+            self.set_knob(target)
+            return
         self._anim.stop()
         self._anim.setStartValue(self._pos)
-        self._anim.setEndValue(1.0 if checked else 0.0)
+        self._anim.setEndValue(target)
         self._anim.start()
 
     def mousePressEvent(self, event) -> None:  # noqa: N802
@@ -143,6 +156,69 @@ class ToggleSwitch(QWidget):
         painter.setPen(Qt.NoPen)
         painter.setBrush(QColor("#ffffff"))
         painter.drawEllipse(QRectF(x, 3, radius * 2, radius * 2))
+        painter.end()
+
+
+class AuroraRoot(QWidget):
+    """Window backdrop: slow drifting colour fields instead of a flat fill.
+
+    Painted by hand so every theme gets its own glow while pages stay
+    transparent on top of it. Stops animating while the window is hidden.
+    """
+
+    def __init__(self, theme: Theme, parent: Optional[QWidget] = None) -> None:
+        super().__init__(parent)
+        self.setObjectName("Root")
+        self._theme = theme
+        self._phase = 0.0
+        self._timer = QTimer(self)
+        self._timer.setInterval(60)
+        self._timer.timeout.connect(self._tick)
+        self._timer.start()
+
+    def set_theme(self, theme: Theme) -> None:
+        self._theme = theme
+        self.update()
+
+    def _tick(self) -> None:
+        self._phase = (self._phase + 0.012) % (2 * math.pi)
+        self.update()
+
+    def showEvent(self, event) -> None:  # noqa: N802
+        super().showEvent(event)
+        if not self._timer.isActive():
+            self._timer.start()
+
+    def hideEvent(self, event) -> None:  # noqa: N802
+        super().hideEvent(event)
+        self._timer.stop()
+
+    def paintEvent(self, event) -> None:  # noqa: N802
+        theme = self._theme
+        painter = QPainter(self)
+        painter.setRenderHint(QPainter.Antialiasing, True)
+        painter.fillRect(self.rect(), QColor(theme.bg))
+
+        width, height = max(1, self.width()), max(1, self.height())
+        base_alpha = (30, 22, 13) if theme.light else (52, 36, 22)
+        blobs = (
+            (theme.accent, 0.0, 0.36, base_alpha[0]),
+            (theme.accent_hover, 2.2, 0.31, base_alpha[1]),
+            (theme.success, 4.3, 0.24, base_alpha[2]),
+        )
+        for colour, offset, scale, alpha in blobs:
+            cx = width * (0.16 + 0.66 * (0.5 + 0.5 * math.sin(self._phase + offset)))
+            cy = height * (0.12 + 0.62 * (0.5 + 0.5 * math.cos(self._phase * 0.7 + offset)))
+            radius = max(width, height) * scale
+            inner = QColor(colour)
+            inner.setAlpha(alpha)
+            outer = QColor(colour)
+            outer.setAlpha(0)
+            gradient = QRadialGradient(cx, cy, radius)
+            gradient.setColorAt(0.0, inner)
+            gradient.setColorAt(0.55, QColor(inner.red(), inner.green(), inner.blue(), alpha // 3))
+            gradient.setColorAt(1.0, outer)
+            painter.fillRect(self.rect(), gradient)
         painter.end()
 
 

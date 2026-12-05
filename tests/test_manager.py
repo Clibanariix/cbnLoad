@@ -12,7 +12,7 @@ from pathlib import Path
 sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
 os.environ.setdefault("QT_QPA_PLATFORM", "offscreen")
 
-from PySide6.QtCore import QCoreApplication  # noqa: E402
+from PySide6.QtWidgets import QApplication  # noqa: E402
 
 from cbnload.manager import DownloadManager  # noqa: E402
 from cbnload.models import DONE, FAILED, DownloadQueue, Task  # noqa: E402
@@ -25,7 +25,7 @@ from test_core import PAYLOAD, _serve, _RangeHandler  # noqa: E402
 class ManagerTests(unittest.TestCase):
     @classmethod
     def setUpClass(cls):
-        cls.app = QCoreApplication.instance() or QCoreApplication([])
+        cls.app = QApplication.instance() or QApplication([])
         cls.server, cls.url = _serve(_RangeHandler)
 
     @classmethod

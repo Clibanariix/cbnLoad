@@ -13,6 +13,8 @@ import re
 import shutil
 import threading
 import time
+from dataclasses import dataclass
+from functools import lru_cache
 from typing import Any, Callable, Dict, List, Optional
 
 import yt_dlp
@@ -24,6 +26,111 @@ ProgressFn = Callable[[int, int, float, float], None]
 
 _SUBTITLE_LANGS = {"English": ["en", "en-US", "en-GB"], "Persian": ["fa", "fa-IR"]}
 _AUDIO_FORMATS = ("mp3", "m4a", "opus", "flac", "wav")
+
+_BROWSER_KEYS = {
+    "chrome": "chrome", "edge": "edge", "firefox": "firefox", "brave": "brave",
+    "chromium": "chromium", "opera": "opera", "vivaldi": "vivaldi", "safari": "safari",
+}
+
+COOKIE_BROWSERS = ["Off", "Chrome", "Edge", "Firefox", "Brave", "Chromium", "Opera", "Vivaldi"]
+
+
+@dataclass(frozen=True)
+class MediaOptions:
+    """Extractor knobs that come from the settings page."""
+
+    cookies_browser: str = "Off"
+    cookies_file: str = ""
+    js_runtime: str = "auto"
+    impersonate: bool = True
+
+    @classmethod
+    def from_settings(cls, settings: Any) -> "MediaOptions":
+        return cls(
+            cookies_browser=str(getattr(settings, "cookies_browser", "Off") or "Off"),
+            cookies_file=str(getattr(settings, "cookies_file", "") or ""),
+            js_runtime=str(getattr(settings, "js_runtime", "auto") or "auto"),
+            impersonate=bool(getattr(settings, "impersonate", True)),
+        )
+
+    @property
+    def uses_cookies(self) -> bool:
+        return bool(self.cookies_file) or self.cookies_browser not in ("", "Off")
+
+
+@lru_cache(maxsize=1)
+def js_runtimes() -> Dict[str, Dict[str, str]]:
+    """Locate a JS runtime so yt-dlp can solve YouTube's signatures."""
+    found: Dict[str, Dict[str, str]] = {}
+    for name in ("deno", "node", "bun"):
+        path = shutil.which(name)
+        if path:
+            found[name] = {"path": path}
+    return found
+
+
+def js_runtime_status() -> tuple[bool, str]:
+    found = js_runtimes()
+    if found:
+        return True, "JavaScript runtime: " + ", ".join(sorted(found))
+    return False, ("No JavaScript runtime found — install Deno or Node for full "
+                   "YouTube support (some formats need it).")
+
+
+@lru_cache(maxsize=1)
+def impersonation_available() -> bool:
+    try:
+        import curl_cffi  # noqa: F401
+        return True
+    except Exception:
+        return False
+
+
+@lru_cache(maxsize=1)
+def _impersonate_target():
+    """yt-dlp wants an ImpersonateTarget object, not the CLI's string."""
+    from yt_dlp.networking.impersonate import ImpersonateTarget
+    return ImpersonateTarget("chrome")
+
+
+def _friendly(exc: Exception, media: MediaOptions) -> RuntimeError:
+    """Turn yt-dlp's raw message into something a person can act on."""
+    text = str(exc)
+    lowered = text.lower()
+    if "sign in to confirm" in lowered or "not a bot" in lowered:
+        if media.uses_cookies:
+            message = ("The site rejected the saved cookies. Open Settings → Media, "
+                       "re-pick the browser you are logged in with (or point to a fresh "
+                       "cookies.txt) and retry.")
+        else:
+            message = ("YouTube asked for a sign-in check. Open Settings → Media and set "
+                       "“Cookies from browser” to the browser where you are logged into "
+                       "YouTube, then retry.")
+        return RuntimeError(message)
+    if "failed to load cookies" in lowered or "could not copy" in lowered \
+            or "cookie" in lowered and "permission" in lowered:
+        return RuntimeError("Could not read cookies from that browser (it may be running "
+                           "or locked). Close the browser and retry, or export a "
+                           "cookies.txt and pick it under Settings → Media.")
+    if "private video" in lowered or "members-only" in lowered:
+        return RuntimeError("This video is private or members-only; it needs an account "
+                           "with access (use cookies from browser).")
+    if "video unavailable" in lowered or "has been removed" in lowered:
+        return RuntimeError("The site says this video is unavailable (removed, region "
+                           "locked or wrong URL).")
+    if "unsupported url" in lowered:
+        return RuntimeError("This site is not supported by the media engine — add it as "
+                           "a direct file link instead.")
+    if "unable to download webpage" in lowered and "410" in text:
+        return RuntimeError("The page responded 410 Gone — the link is dead or the video "
+                           "was removed.")
+    if "ffmpeg" in lowered and "not" in lowered:
+        return RuntimeError("FFmpeg is required to merge this format. Set the FFmpeg "
+                           "folder in Settings → Tools.")
+    if "http error 403" in lowered:
+        return RuntimeError("The server refused the media request (HTTP 403). Retry, and "
+                           "if it repeats enable cookies from browser.")
+    return RuntimeError(text.strip() or exc.__class__.__name__)
 
 
 class _Logger:
@@ -115,7 +222,9 @@ def choose_format(info: Dict[str, Any], max_height: int) -> tuple[str, Optional[
     raise RuntimeError("The site did not expose a usable video format for this URL.")
 
 
-def _base_opts(proxies: Optional[dict], ffmpeg_dir: str, sink) -> Dict[str, Any]:
+def _base_opts(proxies: Optional[dict], ffmpeg_dir: str, sink,
+               media: Optional[MediaOptions] = None) -> Dict[str, Any]:
+    media = media or MediaOptions()
     opts: Dict[str, Any] = {
         "quiet": True,
         "no_warnings": False,
@@ -135,16 +244,40 @@ def _base_opts(proxies: Optional[dict], ffmpeg_dir: str, sink) -> Dict[str, Any]
         opts["proxy"] = proxies.get("https") or proxies.get("http")
     if ffmpeg_dir:
         opts["ffmpeg_location"] = ffmpeg_dir
+
+    # Cookies are the supported way to pass an existing signed-in session.
+    cookies_file = os.path.expandvars(os.path.expanduser(media.cookies_file))
+    if cookies_file and os.path.isfile(cookies_file):
+        opts["cookiefile"] = cookies_file
+    elif media.cookies_browser not in ("", "Off", "off"):
+        browser = _BROWSER_KEYS.get(media.cookies_browser.strip().lower())
+        if browser:
+            opts["cookiesfrombrowser"] = (browser,)
+
+    if media.js_runtime != "off":
+        runtimes = js_runtimes()
+        if runtimes:
+            opts["js_runtimes"] = runtimes
+
+    if media.impersonate and impersonation_available():
+        try:
+            opts["impersonate"] = _impersonate_target()
+        except Exception:
+            pass
     return opts
 
 
 def probe_media(url: str, proxies: Optional[dict] = None, ffmpeg_dir: str = "",
-                sink=None) -> Dict[str, Any]:
+                sink=None, media: Optional[MediaOptions] = None) -> Dict[str, Any]:
     """Read metadata and formats without downloading."""
-    opts = _base_opts(proxies, ffmpeg_dir, sink)
+    media = media or MediaOptions()
+    opts = _base_opts(proxies, ffmpeg_dir, sink, media)
     opts.update({"skip_download": True, "noplaylist": True})
-    with yt_dlp.YoutubeDL(opts) as ydl:
-        info = ydl.extract_info(url, download=False)
+    try:
+        with yt_dlp.YoutubeDL(opts) as ydl:
+            info = ydl.extract_info(url, download=False)
+    except Exception as exc:  # noqa: BLE001 - re-raised with a useful message
+        raise _friendly(exc, media) from exc
     if not isinstance(info, dict):
         raise RuntimeError("The site returned no media information.")
     if info.get("entries"):
@@ -156,17 +289,22 @@ def probe_media(url: str, proxies: Optional[dict] = None, ffmpeg_dir: str = "",
 
 
 def probe_playlist(url: str, proxies: Optional[dict] = None, ffmpeg_dir: str = "",
-                   sink=None, limit: int = 500) -> Dict[str, Any]:
-    opts = _base_opts(proxies, ffmpeg_dir, sink)
+                   sink=None, limit: int = 500,
+                   media: Optional[MediaOptions] = None) -> Dict[str, Any]:
+    media = media or MediaOptions()
+    opts = _base_opts(proxies, ffmpeg_dir, sink, media)
     opts.update({
-        "extract_flat": True,
+        "extract_flat": "in_playlist",
         "skip_download": True,
         "noplaylist": False,
         "ignoreerrors": True,
         "playlistend": limit,
     })
-    with yt_dlp.YoutubeDL(opts) as ydl:
-        info = ydl.extract_info(url, download=False)
+    try:
+        with yt_dlp.YoutubeDL(opts) as ydl:
+            info = ydl.extract_info(url, download=False)
+    except Exception as exc:  # noqa: BLE001
+        raise _friendly(exc, media) from exc
     if not isinstance(info, dict):
         raise RuntimeError("The site returned no collection information.")
     return info
@@ -182,8 +320,14 @@ def _entry_url(entry: Dict[str, Any]) -> Optional[str]:
             if value.startswith("//"):
                 return "https:" + value
     extractor = str(entry.get("ie_key") or entry.get("extractor_key") or "").lower()
-    if entry.get("id") and "youtube" in extractor:
-        return "https://www.youtube.com/watch?v=" + str(entry["id"])
+    video_id = entry.get("id")
+    if video_id and "youtube" in extractor:
+        return "https://www.youtube.com/watch?v=" + str(video_id)
+    # Flat playlist entries often carry the bare id in ``url``.
+    for key in ("url", "id"):
+        value = entry.get(key)
+        if isinstance(value, str) and re.fullmatch(r"[A-Za-z0-9_-]{11}", value.strip()):
+            return "https://www.youtube.com/watch?v=" + value.strip()
     return None
 
 
@@ -292,12 +436,14 @@ class YtDlpEngine:
     def __init__(self, proxies: Optional[dict] = None, ffmpeg_dir: str = "",
                  sink: Optional[Callable[[str], None]] = None,
                  cancel: Optional[threading.Event] = None,
-                 speed_limit_kbps: int = 0) -> None:
+                 speed_limit_kbps: int = 0,
+                 media: Optional[MediaOptions] = None) -> None:
         self.proxies = proxies
         self.ffmpeg_dir = ffmpeg_dir
         self.sink = sink
         self.cancel = cancel or threading.Event()
         self.speed_limit = max(0, int(speed_limit_kbps)) * 1024
+        self.media = media or MediaOptions()
 
     def download(self, url: str, folder: str, quality: int = 1080,
                  audio_only: bool = False, audio_format: str = "mp3",
@@ -337,7 +483,7 @@ class YtDlpEngine:
             if isinstance(path, str) and path not in hooks:
                 hooks.append(path)
 
-        opts = _base_opts(self.proxies, self.ffmpeg_dir, self.sink)
+        opts = _base_opts(self.proxies, self.ffmpeg_dir, self.sink, self.media)
         opts.update({
             "outtmpl": os.path.join(folder, outtmpl),
             "continuedl": True,
@@ -352,8 +498,11 @@ class YtDlpEngine:
             opts["ratelimit"] = self.speed_limit
 
         status("Reading media information…")
-        with yt_dlp.YoutubeDL({**opts, "skip_download": True}) as probe:
-            info = probe.extract_info(url, download=False)
+        try:
+            with yt_dlp.YoutubeDL({**opts, "skip_download": True}) as probe:
+                info = probe.extract_info(url, download=False)
+        except Exception as exc:  # noqa: BLE001
+            raise _friendly(exc, self.media) from exc
         if not isinstance(info, dict):
             raise RuntimeError("The site returned no media information.")
         if info.get("entries"):
@@ -400,12 +549,17 @@ class YtDlpEngine:
             })
 
         status(f"Downloading · {label}")
-        with yt_dlp.YoutubeDL(opts) as ydl:
-            result = ydl.extract_info(url, download=True)
-            if result and result.get("entries"):
-                entries = [e for e in result.get("entries") or [] if e]
-                result = entries[0] if entries else result
-            final = _find_output(result or info, ydl, hooks, folder, started)
+        try:
+            with yt_dlp.YoutubeDL(opts) as ydl:
+                result = ydl.extract_info(url, download=True)
+                if result and result.get("entries"):
+                    entries = [e for e in result.get("entries") or [] if e]
+                    result = entries[0] if entries else result
+                final = _find_output(result or info, ydl, hooks, folder, started)
+        except yt_dlp.utils.DownloadCancelled:
+            raise
+        except Exception as exc:  # noqa: BLE001
+            raise _friendly(exc, self.media) from exc
         if not final:
             raise RuntimeError("yt-dlp finished but the output file could not be located.")
         status("Download complete")

@@ -61,25 +61,76 @@ def build_session(proxies: Optional[dict] = None, timeout: float = 30.0) -> requ
     return session
 
 
-def test_proxy(proxies: Optional[dict], timeout: float = 8.0) -> tuple[bool, str]:
-    """Round-trip a tiny request through the proxy and report latency."""
-    url = "https://api.ipify.org?format=json"
-    started = time.time()
+# Several small endpoints so one blocked host does not fail the whole test.
+_TEST_TARGETS = (
+    "https://api.ipify.org?format=json",
+    "https://cloudflare.com/cdn-cgi/trace",
+    "https://www.gstatic.com/generate_204",
+)
+
+
+def _socks_available() -> bool:
     try:
-        resp = requests.get(url, proxies=proxies, timeout=timeout,
-                            headers={"User-Agent": USER_AGENT})
-        elapsed = (time.time() - started) * 1000
-        if resp.status_code == 200:
-            ip = ""
-            try:
-                ip = resp.json().get("ip", "")
-            except ValueError:
-                ip = resp.text.strip()[:40]
-            return True, f"Connected in {elapsed:.0f} ms · exit IP {ip or 'unknown'}"
-        return False, f"Proxy answered HTTP {resp.status_code}"
-    except requests.exceptions.ProxyError as exc:
-        return False, f"Proxy refused the connection: {exc}"
-    except requests.exceptions.Timeout:
-        return False, "Proxy connection timed out."
-    except requests.exceptions.RequestException as exc:
-        return False, f"Proxy test failed: {exc}"
+        import socks  # noqa: F401
+        return True
+    except Exception:
+        return False
+
+
+def _exit_ip(text: str) -> str:
+    text = (text or "").strip()
+    for line in text.splitlines():
+        if line.startswith("ip="):
+            return line[3:].strip()
+    return text[:40]
+
+
+def test_proxy(proxies: Optional[dict], timeout: float = 8.0) -> tuple[bool, str]:
+    """Round-trip a tiny request through the proxy and report latency.
+
+    Never raises: every failure mode comes back as a readable message, so a
+    settings-page test can always re-enable its button.
+    """
+    target = str((proxies or {}).get("https") or (proxies or {}).get("http") or "")
+    if target.lower().startswith("socks") and not _socks_available():
+        return False, ("SOCKS proxies need the PySocks package — "
+                       "run: pip install PySocks")
+    last_error = ""
+    for url in _TEST_TARGETS:
+        started = time.time()
+        try:
+            resp = requests.get(url, proxies=proxies, timeout=timeout,
+                                headers={"User-Agent": USER_AGENT},
+                                allow_redirects=True)
+            elapsed = (time.time() - started) * 1000
+            if resp.status_code in (200, 204):
+                if "ipify" in url:
+                    try:
+                        ip = resp.json().get("ip", "")
+                    except ValueError:
+                        ip = _exit_ip(resp.text)
+                else:
+                    ip = _exit_ip(resp.text)
+                return True, f"Connected in {elapsed:.0f} ms · exit IP {ip or 'unknown'}"
+            last_error = f"endpoint answered HTTP {resp.status_code}"
+        except requests.exceptions.ProxyError as exc:
+            return False, f"Proxy refused the connection: {_short(exc)}"
+        except requests.exceptions.SSLError:
+            return False, ("TLS handshake failed through the proxy — check the proxy "
+                           "type (HTTP vs SOCKS5) and whether it supports HTTPS.")
+        except requests.exceptions.Timeout:
+            last_error = "timed out"
+        except requests.exceptions.MissingSchema:
+            return False, "The proxy address is invalid — fill host and port."
+        except requests.exceptions.InvalidSchema as exc:
+            return False, f"Unsupported proxy type: {_short(exc)}"
+        except requests.exceptions.ConnectionError as exc:
+            last_error = f"connection failed ({_short(exc)})"
+        except Exception as exc:  # noqa: BLE001 - a test must never crash
+            last_error = f"{exc.__class__.__name__}: {_short(exc)}"
+    return False, f"Could not reach the test endpoints — {last_error or 'unknown error'}"
+
+
+def _short(exc: BaseException, limit: int = 180) -> str:
+    text = " ".join(str(exc).split())
+    return text if len(text) <= limit else text[: limit - 1] + "…"

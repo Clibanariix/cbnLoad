@@ -12,6 +12,17 @@ python run.py
 FFmpeg is auto-detected (WinGet/Program Files/PATH). If it is not found, set
 the folder in **Settings → Tools**.
 
+## Prebuilt versions
+
+```
+python tools/build_exe.py           # dist/exe/cbnLoad.exe (one file, no console)
+python tools/build_single_file.py   # dist/cbnload_single.py (all source in one file)
+python dist/cbnload_single.py --selftest   # headless check of the single-file build
+```
+
+The single-file build embeds every module verbatim and registers the package at
+start-up, so it stays readable while running exactly like the package.
+
 ## What was rebuilt
 
 The previous version was a single 1,000-line Tkinter script with one hard-coded
@@ -70,14 +81,21 @@ The final file only appears after the byte count matches the server's
 **Media engine** — yt-dlp with real format selection (separate video+audio
 merged to MP4 only when codec/container compatible, otherwise MKV), quality
 caps, audio-only extraction, subtitles (EN/FA), playlist picking, and the
-extractor's own error text surfaced verbatim.
+extractor's own error text translated into a next step.
+
+**YouTube & protected sites** — YouTube now demands a signed-in session and a
+JavaScript runtime for several formats. Settings → *YouTube & media sites* lets
+you read cookies straight from your own browser (or a `cookies.txt`), shows
+whether Deno/Node was found, and can impersonate a browser (curl-cffi) for
+sites that reject plain clients. Cookies never leave the machine.
 
 **Metadata** — optional `.description.txt` and `.metadata.json` sidecars
 (title, description, dates, tags, uploader, source URL).
 
 **Network** — HTTP/SOCKS5 proxy for the download engine, live connection test
-with exit IP, shared token-bucket speed limiter, retry count/delay with
-exponential backoff.
+with exit IP (three fallback endpoints, every error reported instead of a stuck
+button), shared token-bucket speed limiter, retry count/delay with exponential
+backoff.
 
 **Reliability** — atomic state writes, corrupt-state recovery, size and
 ffprobe checks (optionally a full decode), duplicate-safe staging names,
@@ -86,7 +104,7 @@ rotating logs in `%APPDATA%/cbnLoad/logs`, graceful thread shutdown.
 ## Tests
 
 ```
-python -m unittest discover -s tests -v     # 22 tests
+python -m unittest discover -s tests -v     # 33 tests
 python tools/smoke_ui.py                    # headless window/theme/page check
 python tools/build_assets.py                # regenerate logo.png/.ico/.svg
 ```
@@ -97,13 +115,17 @@ through yt-dlp and verified with ffprobe.
 
 ## Honest limits
 
-- No DRM removal, no login/cookie injection, no capture of protected streams.
-  Unsupported URLs return the extractor's own error.
+- No DRM removal and no bypassing access controls. The app uses *your* browser
+  session when you enable cookies; unsupported URLs return the extractor's own
+  error.
 - The speed cap is applied per download (shared across its parts); yt-dlp
   receives the same cap per task, so several simultaneous media tasks can
   exceed it in aggregate.
-- SOCKS5 support depends on the `requests[socks]` extra being installed;
-  HTTP proxies work out of the box.
+- SOCKS5 needs `PySocks` (now in requirements); if it is missing the app says so
+  instead of failing silently.
+- YouTube cookies can only be read from browsers yt-dlp supports; a locked
+  browser profile (Chrome running, keyring prompt) may need the `cookies.txt`
+  route instead.
 - Tray behaviour requires a system tray (standard on Windows).
 - Playlists are flattened to individual tasks; no per-playlist single-folder
   resume map beyond the file names.
