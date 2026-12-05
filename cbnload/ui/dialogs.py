@@ -1,0 +1,664 @@
+"""Modal dialogs: add download, playlist picker, queue editor, schedule."""
+from __future__ import annotations
+
+import os
+import threading
+from datetime import datetime, timedelta
+from typing import Any, Dict, List, Optional
+
+from PySide6 import QtCore
+from PySide6.QtCore import QDateTime, Qt, Signal
+from PySide6.QtWidgets import (
+    QCheckBox, QComboBox, QDateTimeEdit, QDialog, QFileDialog, QFrame,
+    QGridLayout, QHBoxLayout, QLabel, QLineEdit, QListWidget, QListWidgetItem,
+    QMessageBox, QPushButton, QScrollArea, QSpinBox, QStackedWidget, QVBoxLayout,
+    QWidget,
+)
+
+from ..engines import probe_media, probe_url
+from ..engines.ytdlp_engine import playlist_entries, probe_playlist
+from ..models import (
+    DownloadQueue, Schedule, Task, human_size, safe_name,
+)
+from ..settings import SettingsStore
+from ..store import StateStore
+from ..themes import Theme
+from .icons import icon
+from .widgets import Card, GradientProgress, ToggleSwitch, divider, label
+
+
+def _field(holder: QWidget, title: str, widget: QWidget, hint: str = "") -> QWidget:
+    box = QWidget(holder)
+    layout = QVBoxLayout(box)
+    layout.setContentsMargins(0, 0, 0, 0)
+    layout.setSpacing(4)
+    caption = QLabel(title)
+    caption.setProperty("role", "small")
+    layout.addWidget(caption)
+    layout.addWidget(widget)
+    if hint:
+        note = QLabel(hint)
+        note.setProperty("role", "small")
+        note.setWordWrap(True)
+        layout.addWidget(note)
+    return box
+
+
+class BaseDialog(QDialog):
+    def __init__(self, parent: Optional[QWidget], title: str, width: int = 560) -> None:
+        super().__init__(parent)
+        self.setWindowTitle(title)
+        self.setMinimumWidth(width)
+        self.setModal(True)
+        self.setWindowFlag(Qt.WindowContextHelpButtonHint, False)
+        self.root = QVBoxLayout(self)
+        self.root.setContentsMargins(22, 20, 22, 18)
+        self.root.setSpacing(14)
+
+
+# --------------------------------------------------------------------- add
+class AddDownloadDialog(BaseDialog):
+    """Collects a URL plus its destination route."""
+
+    MODES = [("Auto", "auto"), ("Video", "video"), ("Audio only", "audio"), ("File", "file")]
+
+    def __init__(self, store: StateStore, settings: SettingsStore, theme: Theme,
+                 parent: Optional[QWidget] = None, default_queue: str = "") -> None:
+        super().__init__(parent, "New download", 620)
+        self.store = store
+        self.settings_store = settings
+        self.theme = theme
+        self._probe_thread: Optional[threading.Thread] = None
+        self._playlist: List[Dict[str, Any]] = []
+        self._playlist_dialog: Optional[PlaylistDialog] = None
+        self.created: List[Task] = []
+        self.schedule: Optional[Schedule] = None
+
+        heading = QLabel("What are we grabbing?")
+        heading.setProperty("role", "h1")
+        self.root.addWidget(heading)
+        sub = QLabel("Paste a video, playlist or direct file link. cbnLoad picks the right engine.")
+        sub.setProperty("role", "muted")
+        self.root.addWidget(sub)
+
+        self.url_edit = QLineEdit()
+        self.url_edit.setPlaceholderText("https://…")
+        self.url_edit.setClearButtonEnabled(True)
+        self.root.addWidget(self.url_edit)
+
+        chip_row = QHBoxLayout()
+        chip_row.setSpacing(6)
+        self.mode_buttons: List[QPushButton] = []
+        for text, key in self.MODES:
+            btn = QPushButton(text)
+            btn.setProperty("variant", "chip")
+            btn.setCheckable(True)
+            btn.setChecked(key == "auto")
+            btn.clicked.connect(lambda _=False, k=key: self._set_mode(k))
+            chip_row.addWidget(btn)
+            self.mode_buttons.append(btn)
+        chip_row.addStretch(1)
+        self.preview_btn = QPushButton("Preview info")
+        self.preview_btn.clicked.connect(self._fetch_info)
+        chip_row.addWidget(self.preview_btn)
+        self.root.addLayout(chip_row)
+
+        self.info_card = Card(padding=12, object_name="CardFlat")
+        info_layout = QVBoxLayout()
+        info_layout.setContentsMargins(0, 0, 0, 0)
+        self.info_title = QLabel("No preview yet")
+        self.info_title.setProperty("role", "card-title")
+        self.info_meta = QLabel("Preview shows the real title, quality and size before you commit.")
+        self.info_meta.setProperty("role", "muted")
+        self.info_meta.setWordWrap(True)
+        info_layout.addWidget(self.info_title)
+        info_layout.addWidget(self.info_meta)
+        self.info_bar = GradientProgress(6)
+        self.info_bar.hide()
+        info_layout.addWidget(self.info_bar)
+        self.info_card.body.addLayout(info_layout)
+        self.root.addWidget(self.info_card)
+
+        grid = QGridLayout()
+        grid.setHorizontalSpacing(12)
+        grid.setVerticalSpacing(12)
+
+        self.queue_combo = QComboBox()
+        self._fill_queues(default_queue)
+        self.quality_combo = QComboBox()
+        for q in (2160, 1440, 1080, 720, 480, 360, 240):
+            self.quality_combo.addItem(f"{q}p", q)
+        default_quality = int(settings.settings.default_quality or 1080)
+        for index in range(self.quality_combo.count()):
+            if self.quality_combo.itemData(index) == default_quality:
+                self.quality_combo.setCurrentIndex(index)
+                break
+        else:
+            self.quality_combo.setCurrentIndex(2)
+        self.folder_edit = QLineEdit(str(settings.settings.download_dir))
+        browse = QPushButton("Browse")
+        browse.clicked.connect(self._browse)
+        folder_row = QWidget()
+        folder_layout = QHBoxLayout(folder_row)
+        folder_layout.setContentsMargins(0, 0, 0, 0)
+        folder_layout.setSpacing(6)
+        folder_layout.addWidget(self.folder_edit, 1)
+        folder_layout.addWidget(browse)
+
+        self.subtitles_combo = QComboBox()
+        self.subtitles_combo.addItems(["Off", "English", "Persian"])
+        self.subtitles_combo.setCurrentText(settings.settings.subtitles)
+
+        grid.addWidget(_field(self, "Queue", self.queue_combo), 0, 0)
+        grid.addWidget(_field(self, "Max quality", self.quality_combo), 0, 1)
+        grid.addWidget(_field(self, "Save to", folder_row), 1, 0, 1, 2)
+        grid.addWidget(_field(self, "Subtitles", self.subtitles_combo), 2, 0)
+        self.root.addLayout(grid)
+
+        self.save_desc = QCheckBox("Save video description (.txt)")
+        self.save_desc.setChecked(settings.settings.save_description)
+        self.save_meta = QCheckBox("Save metadata (.json)")
+        self.save_meta.setChecked(settings.settings.save_metadata)
+        flags = QHBoxLayout()
+        flags.addWidget(self.save_desc)
+        flags.addWidget(self.save_meta)
+        flags.addStretch(1)
+        self.root.addLayout(flags)
+
+        self.root.addWidget(divider())
+
+        action_row = QHBoxLayout()
+        action_row.setSpacing(6)
+        self.action_buttons: List[QPushButton] = []
+        for text, key in (("Download now", "now"), ("Add to queue", "queue"), ("Schedule", "schedule")):
+            btn = QPushButton(text)
+            btn.setProperty("variant", "chip")
+            btn.setCheckable(True)
+            btn.setChecked(key == "queue")
+            btn.clicked.connect(lambda _=False, k=key: self._set_action(k))
+            action_row.addWidget(btn)
+            self.action_buttons.append(btn)
+        action_row.addStretch(1)
+        self.root.addLayout(action_row)
+        self.action = "queue"
+
+        self.schedule_row = QWidget()
+        sched_layout = QHBoxLayout(self.schedule_row)
+        sched_layout.setContentsMargins(0, 0, 0, 0)
+        sched_layout.setSpacing(8)
+        self.when_edit = QDateTimeEdit()
+        self.when_edit.setCalendarPopup(True)
+        self.when_edit.setDisplayFormat("yyyy-MM-dd  HH:mm")
+        self.when_edit.setDateTime(QDateTime.currentDateTime().addSecs(3600))
+        self.repeat_combo = QComboBox()
+        self.repeat_combo.addItem("Once", "once")
+        self.repeat_combo.addItem("Daily", "daily")
+        self.repeat_combo.addItem("Weekdays", "weekdays")
+        sched_layout.addWidget(self.when_edit, 1)
+        sched_layout.addWidget(self.repeat_combo)
+        self.schedule_row.hide()
+        self.root.addWidget(self.schedule_row)
+
+        footer = QHBoxLayout()
+        self.playlist_btn = QPushButton("Pick from playlist…")
+        self.playlist_btn.setProperty("variant", "ghost")
+        self.playlist_btn.clicked.connect(self._open_playlist)
+        footer.addWidget(self.playlist_btn)
+        footer.addStretch(1)
+        cancel = QPushButton("Cancel")
+        cancel.setProperty("variant", "ghost")
+        cancel.clicked.connect(self.reject)
+        self.confirm = QPushButton("Start download")
+        self.confirm.setProperty("variant", "accent")
+        self.confirm.clicked.connect(self._accept)
+        footer.addWidget(cancel)
+        footer.addWidget(self.confirm)
+        self.root.addLayout(footer)
+
+        self.error_label = QLabel("")
+        self.error_label.setProperty("role", "error")
+        self.error_label.hide()
+        self.root.addWidget(self.error_label)
+
+        self.url_edit.returnPressed.connect(self._accept)
+
+    # ------------------------------------------------------------- helpers
+    def _fill_queues(self, selected: str = "") -> None:
+        self.queue_combo.clear()
+        for queue in self.store.queues:
+            self.queue_combo.addItem(queue.name, queue.id)
+        if selected:
+            index = self.queue_combo.findData(selected)
+            if index >= 0:
+                self.queue_combo.setCurrentIndex(index)
+
+    def _set_mode(self, key: str) -> None:
+        self.mode = key
+        for btn, (_, k) in zip(self.mode_buttons, self.MODES):
+            btn.setChecked(k == key)
+        self.quality_combo.setEnabled(key != "file")
+
+    def _set_action(self, key: str) -> None:
+        self.action = key
+        for btn, k in zip(self.action_buttons, ("now", "queue", "schedule")):
+            btn.setChecked(k == key)
+        self.schedule_row.setVisible(key == "schedule")
+        self.confirm.setText({
+            "now": "Download now", "queue": "Add to queue", "schedule": "Save schedule",
+        }[key])
+
+    def _browse(self) -> None:
+        folder = QFileDialog.getExistingDirectory(self, "Download folder", self.folder_edit.text())
+        if folder:
+            self.folder_edit.setText(folder)
+
+    def _show_error(self, message: str) -> None:
+        self.error_label.setText(message)
+        self.error_label.show()
+
+    # ------------------------------------------------------------- preview
+    def _fetch_info(self) -> None:
+        url = self.url_edit.text().strip()
+        if not url:
+            self._show_error("Paste a link first.")
+            return
+        self.error_label.hide()
+        self.preview_btn.setEnabled(False)
+        self.info_title.setText("Reading the page…")
+        self.info_meta.setText("Talking to the site extractor.")
+        self.info_bar.set_indeterminate(True)
+        self.info_bar.show()
+        settings = self.settings_store.settings
+
+        def worker() -> None:
+            try:
+                probe = probe_url(url, settings.proxy_list(), timeout=20)
+                if self.mode == "file" or (self.mode == "auto" and not probe.is_media
+                                           and not probe.content_type.startswith("text/")):
+                    text = (f"{probe.content_type or 'binary'} · {human_size(probe.total)} · "
+                            f"{'range' if probe.ranges else 'no range'}")
+                    self._set_info(probe.filename, text)
+                    return
+                info = probe_media(url, settings.proxy_list(),
+                                   self.settings_store.settings.ffmpeg_dir)
+                size = info.get("filesize") or info.get("filesize_approx") or 0
+                bits = [info.get("uploader") or info.get("channel") or "",
+                        f"{int(info.get('duration') or 0) // 60}:{int(info.get('duration') or 0) % 60:02d}",
+                        human_size(size) if size else "size unknown"]
+                self._set_info(info.get("title") or "Untitled", " · ".join(b for b in bits if b))
+            except Exception as exc:  # noqa: BLE001
+                self._set_error(f"Preview failed: {exc}")
+            finally:
+                from PySide6.QtCore import QMetaObject, Q_ARG
+                QMetaObject.invokeMethod(self, "_preview_done", Qt.QueuedConnection)
+
+        self._probe_thread = threading.Thread(target=worker, daemon=True)
+        self._probe_thread.start()
+
+    def _set_info(self, title: str, meta: str) -> None:
+        from PySide6.QtCore import QMetaObject, Q_ARG
+        QMetaObject.invokeMethod(self, "_apply_info", Qt.QueuedConnection,
+                                 Q_ARG(str, title), Q_ARG(str, meta))
+
+    def _set_error(self, message: str) -> None:
+        from PySide6.QtCore import QMetaObject, Q_ARG
+        QMetaObject.invokeMethod(self, "_apply_error", Qt.QueuedConnection, Q_ARG(str, message))
+
+    @QtCore.Slot(str, str)  # type: ignore[name-defined]
+    def _apply_info(self, title: str, meta: str) -> None:
+        self.info_title.setText(title)
+        self.info_meta.setText(meta)
+        self.info_bar.set_indeterminate(False)
+        self.info_bar.set_value(100)
+
+    @QtCore.Slot(str)  # type: ignore[name-defined]
+    def _apply_error(self, message: str) -> None:
+        self.info_title.setText("Preview unavailable")
+        self.info_meta.setText(message)
+        self.info_bar.set_indeterminate(False)
+        self.info_bar.hide()
+        self.error_label.setText(message)
+        self.error_label.show()
+
+    @QtCore.Slot()  # type: ignore[name-defined]
+    def _preview_done(self) -> None:
+        self.preview_btn.setEnabled(True)
+
+    # ------------------------------------------------------------ playlist
+    def _open_playlist(self) -> None:
+        dialog = PlaylistDialog(self.store, self.settings_store, self.theme,
+                                self.url_edit.text().strip(), self)
+        if dialog.exec() == QDialog.Accepted:
+            self.created.extend(dialog.selected_tasks)
+            self.accept()
+
+    # -------------------------------------------------------------- accept
+    def _accept(self) -> None:
+        url = self.url_edit.text().strip()
+        if not url or not url.lower().startswith(("http://", "https://")):
+            self._show_error("Enter a valid http(s) link.")
+            return
+        queue_id = self.queue_combo.currentData() or "default"
+        mode = getattr(self, "mode", "auto")
+        quality = self.quality_combo.currentData() or self.settings_store.settings.default_quality
+        folder_root = self.folder_edit.text().strip() or self.settings_store.settings.download_dir
+        target = self._folder_for(mode, folder_root)
+        audio_only = mode == "audio"
+        if mode == "file" and self.action == "schedule":
+            kind = "file"
+        elif mode == "file":
+            kind = "file"
+        elif mode == "audio":
+            kind = "audio"
+        elif mode == "video":
+            kind = "video"
+        else:
+            kind = "auto"
+
+        if self.action == "schedule":
+            when = self.when_edit.dateTime().toPython()
+            if when <= datetime.now():
+                self._show_error("Pick a time in the future.")
+                return
+            payload = {
+                "url": url, "title": url, "kind": kind, "queue_id": queue_id,
+                "folder": target, "quality": quality, "audio_only": audio_only,
+                "subtitles": self.subtitles_combo.currentText(),
+                "save_description": self.save_desc.isChecked(),
+                "save_metadata": self.save_meta.isChecked(),
+            }
+            self.schedule = Schedule(
+                name=safe_name(urlparse_host(url) or url, "Scheduled")[:60],
+                at=when.isoformat(timespec="minutes"),
+                queue_id=queue_id,
+                task=payload,
+                repeat=self.repeat_combo.currentData() or "once",
+                next_run=when.timestamp(),
+            )
+            self.accept()
+            return
+
+        task = Task(
+            url=url, title=url, kind=kind, queue_id=queue_id, folder=target,
+            quality=int(quality), audio_only=audio_only,
+            subtitles=self.subtitles_combo.currentText(),
+            save_description=self.save_desc.isChecked(),
+            save_metadata=self.save_meta.isChecked(),
+            immediate=(self.action == "now"),
+            filename="%(title)s.%(ext)s" if kind != "file" else "",
+        )
+        self.created.append(task)
+        self.accept()
+
+    def _folder_for(self, mode: str, root: str) -> str:
+        if mode == "audio":
+            return os.path.join(root, "Audio")
+        if mode == "file":
+            return os.path.join(root, "Files")
+        return os.path.join(root, "Video")
+
+
+def urlparse_host(url: str) -> str:
+    from urllib.parse import urlparse
+    try:
+        return urlparse(url).hostname or ""
+    except Exception:
+        return ""
+
+
+# --------------------------------------------------------------- playlist
+class PlaylistDialog(BaseDialog):
+    def __init__(self, store: StateStore, settings: SettingsStore, theme: Theme,
+                 url: str, parent: Optional[QWidget] = None) -> None:
+        super().__init__(parent, "Playlist picker", 680)
+        self.store = store
+        self.settings_store = settings
+        self.url = url
+        self.selected_tasks: List[Task] = []
+        self._entries: List[Dict[str, Any]] = []
+
+        heading = QLabel("Choose videos")
+        heading.setProperty("role", "h1")
+        self.root.addWidget(heading)
+        self.url_edit = QLineEdit(url)
+        self.url_edit.setPlaceholderText("Playlist or channel URL")
+        self.root.addWidget(self.url_edit)
+        self.load_btn = QPushButton("Load playlist")
+        self.load_btn.setProperty("variant", "accent")
+        self.load_btn.clicked.connect(self._load)
+        self.root.addWidget(self.load_btn)
+        self.status = QLabel("Nothing loaded yet.")
+        self.status.setProperty("role", "muted")
+        self.root.addWidget(self.status)
+        self.bar = GradientProgress(6)
+        self.bar.hide()
+        self.root.addWidget(self.bar)
+
+        self.list = QListWidget()
+        self.list.setMinimumHeight(280)
+        self.root.addWidget(self.list)
+
+        row = QHBoxLayout()
+        self.select_all = QCheckBox("Select all")
+        self.select_all.toggled.connect(self._toggle_all)
+        row.addWidget(self.select_all)
+        row.addStretch(1)
+        cancel = QPushButton("Cancel")
+        cancel.setProperty("variant", "ghost")
+        cancel.clicked.connect(self.reject)
+        self.add_btn = QPushButton("Add selected")
+        self.add_btn.setProperty("variant", "accent")
+        self.add_btn.clicked.connect(self._accept)
+        row.addWidget(cancel)
+        row.addWidget(self.add_btn)
+        self.root.addLayout(row)
+
+    def _load(self) -> None:
+        url = self.url_edit.text().strip()
+        if not url:
+            return
+        self.load_btn.setEnabled(False)
+        self.status.setText("Reading the collection…")
+        self.bar.set_indeterminate(True)
+        self.bar.show()
+        settings = self.settings_store.settings
+
+        def worker() -> None:
+            from PySide6.QtCore import QMetaObject, Q_ARG
+            try:
+                info = probe_playlist(url, settings.proxy_list(), settings.ffmpeg_dir)
+                entries = playlist_entries(info)
+                if not entries:
+                    raise RuntimeError("No downloadable videos were found in this collection.")
+                QMetaObject.invokeMethod(self, "_apply_entries", Qt.QueuedConnection,
+                                         Q_ARG(object, entries),
+                                         Q_ARG(str, info.get("title") or "Playlist"))
+            except Exception as exc:  # noqa: BLE001
+                QMetaObject.invokeMethod(self, "_apply_error", Qt.QueuedConnection,
+                                         Q_ARG(str, str(exc)))
+
+        threading.Thread(target=worker, daemon=True).start()
+
+    @QtCore.Slot(object, str)  # type: ignore[name-defined]
+    def _apply_entries(self, entries: List[Dict[str, Any]], name: str) -> None:
+        self._entries = entries
+        self.list.clear()
+        for entry in entries:
+            item = QListWidgetItem(f"{entry['index']:02d}   {entry['title']}")
+            item.setFlags(item.flags() | Qt.ItemIsUserCheckable)
+            item.setCheckState(Qt.Checked)
+            item.setData(Qt.UserRole, entry)
+            self.list.addItem(item)
+        self.status.setText(f"{len(entries)} videos in “{name}”.")
+        self.bar.set_indeterminate(False)
+        self.bar.set_value(100)
+        self.load_btn.setEnabled(True)
+        self.select_all.setChecked(True)
+
+    @QtCore.Slot(str)  # type: ignore[name-defined]
+    def _apply_error(self, message: str) -> None:
+        self.status.setText(f"Could not read the collection: {message}")
+        self.bar.set_indeterminate(False)
+        self.bar.hide()
+        self.load_btn.setEnabled(True)
+
+    def _toggle_all(self, checked: bool) -> None:
+        for i in range(self.list.count()):
+            self.list.item(i).setCheckState(Qt.Checked if checked else Qt.Unchecked)
+
+    def _accept(self) -> None:
+        settings = self.settings_store.settings
+        root = os.path.join(str(settings.ensure_download_dir()), "Playlists")
+        checked = [self.list.item(i).data(Qt.UserRole) for i in range(self.list.count())
+                   if self.list.item(i).checkState() == Qt.Checked]
+        if not checked:
+            self.status.setText("Select at least one video.")
+            return
+        for entry in checked:
+            self.selected_tasks.append(Task(
+                url=entry["url"], title=entry["title"], kind="playlist_item",
+                queue_id=self.store.queues[0].id, folder=root,
+                quality=settings.default_quality,
+                save_description=settings.save_description,
+                save_metadata=settings.save_metadata,
+                playlist=os.path.basename(root), index=entry["index"],
+                uploader=entry.get("uploader", ""), duration=entry.get("duration", 0),
+            ))
+        self.accept()
+
+
+# ------------------------------------------------------------------ queue
+class QueueDialog(BaseDialog):
+    def __init__(self, parent: Optional[QWidget], queue: Optional[DownloadQueue] = None) -> None:
+        super().__init__(parent, "Queue", 460)
+        self.queue = queue
+        heading = QLabel("Edit queue" if queue else "New queue")
+        heading.setProperty("role", "h1")
+        self.root.addWidget(heading)
+
+        self.name_edit = QLineEdit(queue.name if queue else "")
+        self.name_edit.setPlaceholderText("e.g. YouTube Queue")
+        self.root.addWidget(_field(self, "Name", self.name_edit))
+
+        self.concurrency = QSpinBox()
+        self.concurrency.setRange(1, 12)
+        self.concurrency.setValue(queue.max_concurrent if queue else 3)
+        self.priority = QSpinBox()
+        self.priority.setRange(1, 10)
+        self.priority.setValue(queue.priority if queue else 5)
+        row = QHBoxLayout()
+        row.setSpacing(12)
+        row.addWidget(_field(self, "Simultaneous downloads", self.concurrency))
+        row.addWidget(_field(self, "Priority (10 = first)", self.priority))
+        self.root.addLayout(row)
+
+        footer = QHBoxLayout()
+        footer.addStretch(1)
+        cancel = QPushButton("Cancel")
+        cancel.setProperty("variant", "ghost")
+        cancel.clicked.connect(self.reject)
+        save = QPushButton("Save queue")
+        save.setProperty("variant", "accent")
+        save.clicked.connect(self._accept)
+        footer.addWidget(cancel)
+        footer.addWidget(save)
+        self.root.addLayout(footer)
+
+    def _accept(self) -> None:
+        name = self.name_edit.text().strip()
+        if not name:
+            self.name_edit.setFocus()
+            return
+        if self.queue is None:
+            self.queue = DownloadQueue(name=name)
+        self.queue.name = name
+        self.queue.max_concurrent = self.concurrency.value()
+        self.queue.priority = self.priority.value()
+        self.accept()
+
+
+# --------------------------------------------------------------- schedule
+class ScheduleDialog(BaseDialog):
+    def __init__(self, store: StateStore, settings: SettingsStore,
+                 parent: Optional[QWidget], schedule: Optional[Schedule] = None) -> None:
+        super().__init__(parent, "Schedule", 560)
+        self.store = store
+        self.settings_store = settings
+        self.schedule = schedule
+
+        heading = QLabel("Edit schedule" if schedule else "Schedule a download")
+        heading.setProperty("role", "h1")
+        self.root.addWidget(heading)
+
+        self.name_edit = QLineEdit(schedule.name if schedule else "")
+        self.name_edit.setPlaceholderText("Night batch")
+        self.url_edit = QLineEdit(schedule.task.get("url", "") if schedule else "")
+        self.url_edit.setPlaceholderText("https://…")
+        self.queue_combo = QComboBox()
+        for queue in store.queues:
+            self.queue_combo.addItem(queue.name, queue.id)
+        if schedule:
+            index = self.queue_combo.findData(schedule.queue_id)
+            if index >= 0:
+                self.queue_combo.setCurrentIndex(index)
+
+        self.when_edit = QDateTimeEdit()
+        self.when_edit.setCalendarPopup(True)
+        self.when_edit.setDisplayFormat("yyyy-MM-dd  HH:mm")
+        if schedule and schedule.next_run:
+            self.when_edit.setDateTime(QDateTime.fromSecsSinceEpoch(int(schedule.next_run)))
+        else:
+            self.when_edit.setDateTime(QDateTime.currentDateTime().addSecs(3600))
+
+        self.repeat_combo = QComboBox()
+        for text, key in (("Once", "once"), ("Daily", "daily"), ("Weekdays", "weekdays")):
+            self.repeat_combo.addItem(text, key)
+        if schedule:
+            idx = self.repeat_combo.findData(schedule.repeat)
+            if idx >= 0:
+                self.repeat_combo.setCurrentIndex(idx)
+
+        self.root.addWidget(_field(self, "Name", self.name_edit))
+        self.root.addWidget(_field(self, "URL", self.url_edit))
+        row = QHBoxLayout()
+        row.setSpacing(12)
+        row.addWidget(_field(self, "Start at", self.when_edit), 1)
+        row.addWidget(_field(self, "Repeat", self.repeat_combo))
+        self.root.addLayout(row)
+        self.root.addWidget(_field(self, "Queue", self.queue_combo))
+
+        footer = QHBoxLayout()
+        footer.addStretch(1)
+        cancel = QPushButton("Cancel")
+        cancel.setProperty("variant", "ghost")
+        cancel.clicked.connect(self.reject)
+        save = QPushButton("Save schedule")
+        save.setProperty("variant", "accent")
+        save.clicked.connect(self._accept)
+        footer.addWidget(cancel)
+        footer.addWidget(save)
+        self.root.addLayout(footer)
+
+    def _accept(self) -> None:
+        url = self.url_edit.text().strip()
+        if not url.lower().startswith("http"):
+            self.url_edit.setFocus()
+            return
+        when = self.when_edit.dateTime().toPython()
+        if self.schedule is None:
+            self.schedule = Schedule(name=self.name_edit.text().strip() or "Scheduled download")
+        self.schedule.name = self.name_edit.text().strip() or "Scheduled download"
+        self.schedule.at = when.isoformat(timespec="minutes")
+        self.schedule.next_run = when.timestamp()
+        self.schedule.queue_id = self.queue_combo.currentData() or "default"
+        self.schedule.repeat = self.repeat_combo.currentData() or "once"
+        self.schedule.enabled = True
+        task = dict(self.schedule.task or {})
+        task.update({
+            "url": url, "title": url, "kind": "auto",
+            "queue_id": self.schedule.queue_id,
+            "quality": self.settings_store.settings.default_quality,
+        })
+        self.schedule.task = task
+        self.accept()
+

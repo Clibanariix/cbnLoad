@@ -1,0 +1,170 @@
+"""Application settings: typed defaults, atomic JSON persistence."""
+from __future__ import annotations
+
+import json
+import os
+import threading
+from dataclasses import asdict, dataclass, field, fields
+from pathlib import Path
+from typing import Any, Dict, List
+
+from .paths import SETTINGS_FILE, default_download_dir
+
+
+@dataclass
+class ProxyConfig:
+    enabled: bool = False
+    kind: str = "http"          # http | socks5
+    host: str = "127.0.0.1"
+    port: int = 8080
+    username: str = ""
+    password: str = ""
+
+    def url(self) -> str:
+        auth = ""
+        if self.username:
+            auth = self.username
+            if self.password:
+                auth += ":" + self.password
+            auth += "@"
+        scheme = "socks5h" if self.kind == "socks5" else "http"
+        return f"{scheme}://{auth}{self.host}:{self.port}"
+
+
+@dataclass
+class Settings:
+    # Appearance
+    theme: str = "mocha"
+
+    # Storage
+    download_dir: str = field(default_factory=lambda: str(default_download_dir()))
+    temp_dir: str = ""
+
+    # Download engine
+    concurrent_downloads: int = 3
+    speed_limit_kbps: int = 0          # 0 = unlimited
+    multipart_enabled: bool = True
+    multipart_connections: int = 8
+    retry_count: int = 3
+    retry_delay: int = 4               # seconds, multiplied by attempt
+    auto_resume: bool = True
+    retry_failed_on_start: bool = False
+    verify_integrity: bool = True
+    deep_verify: bool = False
+    save_description: bool = False
+    save_metadata: bool = False
+    default_quality: int = 1080
+    audio_only: bool = False
+    subtitles: str = "Off"             # Off | English | Persian
+
+    # Network
+    proxy: ProxyConfig = field(default_factory=ProxyConfig)
+
+    # Behaviour
+    start_minimized: bool = False
+    close_to_tray: bool = True
+    notifications: bool = True
+    keep_history: bool = True
+    history_limit: int = 500
+    ffmpeg_dir: str = ""
+
+    # Internal
+    window_geometry: str = ""
+    last_page: str = "home"
+
+    # non persisted
+    _lock: threading.RLock = field(default_factory=threading.RLock, repr=False, compare=False)
+
+    # ---------------------------------------------------------------- helpers
+    def to_dict(self) -> Dict[str, Any]:
+        data: Dict[str, Any] = {}
+        for f in fields(self):
+            if f.name.startswith("_"):
+                continue
+            value = getattr(self, f.name)
+            data[f.name] = asdict(value) if isinstance(value, ProxyConfig) else value
+        return data
+
+    @classmethod
+    def from_dict(cls, raw: Dict[str, Any]) -> "Settings":
+        inst = cls()
+        known = {f.name for f in fields(cls) if not f.name.startswith("_")}
+        for key, value in (raw or {}).items():
+            if key not in known:
+                continue
+            if key == "proxy" and isinstance(value, dict):
+                proxy = ProxyConfig()
+                for pk in vars(proxy):
+                    if pk in value:
+                        setattr(proxy, pk, value[pk])
+                inst.proxy = proxy
+            elif isinstance(getattr(inst, key), bool):
+                if isinstance(value, bool):
+                    setattr(inst, key, value)
+            elif isinstance(getattr(inst, key), int):
+                if isinstance(value, bool):
+                    continue
+                try:
+                    setattr(inst, key, int(value))
+                except (TypeError, ValueError):
+                    continue
+            elif isinstance(getattr(inst, key), str):
+                if isinstance(value, (str, int, float)):
+                    setattr(inst, key, str(value))
+            else:
+                try:
+                    setattr(inst, key, value)
+                except Exception:
+                    pass
+        return inst
+
+    def proxy_list(self) -> Dict[str, str] | None:
+        if not self.proxy.enabled or not self.proxy.host:
+            return None
+        url = self.proxy.url()
+        return {"http": url, "https": url}
+
+    def ensure_download_dir(self) -> Path:
+        target = Path(os.path.expandvars(self.download_dir)).expanduser()
+        target.mkdir(parents=True, exist_ok=True)
+        return target
+
+
+class SettingsStore:
+    """Thread-safe settings holder with debounced atomic saves."""
+
+    def __init__(self, path: Path = SETTINGS_FILE) -> None:
+        self.path = path
+        self._lock = threading.RLock()
+        self._save_timer: threading.Timer | None = None
+        self.settings = self.load()
+
+    def load(self) -> Settings:
+        try:
+            with open(self.path, "r", encoding="utf-8") as fh:
+                raw = json.load(fh)
+            if isinstance(raw, dict):
+                return Settings.from_dict(raw)
+        except (OSError, json.JSONDecodeError, ValueError):
+            pass
+        return Settings()
+
+    def save_now(self) -> None:
+        with self._lock:
+            data = self.settings.to_dict()
+            tmp = self.path.with_suffix(".json.tmp")
+            try:
+                self.path.parent.mkdir(parents=True, exist_ok=True)
+                with open(tmp, "w", encoding="utf-8") as fh:
+                    json.dump(data, fh, ensure_ascii=False, indent=2)
+                os.replace(tmp, self.path)
+            except OSError:
+                pass
+
+    def save(self, delay: float = 0.4) -> None:
+        with self._lock:
+            if self._save_timer is not None:
+                self._save_timer.cancel()
+            self._save_timer = threading.Timer(delay, self.save_now)
+            self._save_timer.daemon = True
+            self._save_timer.start()

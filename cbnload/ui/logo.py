@@ -1,0 +1,95 @@
+"""The cbnLoad mark: a rounded tile, a chunky download arrow, a play notch.
+
+Drawn with QPainter so it stays razor sharp in the sidebar, the title bar,
+the tray and the generated .ico — and recolours with every theme.
+"""
+from __future__ import annotations
+
+from PySide6.QtCore import QPointF, QRectF, Qt
+from PySide6.QtGui import (
+    QColor, QIcon, QLinearGradient, QPainter, QPainterPath, QPen, QPixmap,
+)
+
+from ..themes import Theme
+
+
+def draw_logo(painter: QPainter, rect: QRectF, theme: Theme) -> None:
+    painter.setRenderHint(QPainter.Antialiasing, True)
+    side = min(rect.width(), rect.height())
+    rect = QRectF(rect.center().x() - side / 2, rect.center().y() - side / 2, side, side)
+
+    tile = QPainterPath()
+    tile.addRoundedRect(rect, side * 0.28, side * 0.28)
+    gradient = QLinearGradient(rect.topLeft(), rect.bottomRight())
+    gradient.setColorAt(0.0, QColor(theme.accent))
+    gradient.setColorAt(1.0, QColor(theme.accent_hover))
+    painter.fillPath(tile, gradient)
+
+    # Soft inner highlight for depth on light and dark tiles alike.
+    gloss = QColor(255, 255, 255, 38)
+    inner = QRectF(rect.left() + side * 0.06, rect.top() + side * 0.06,
+                   side * 0.88, side * 0.44)
+    path = QPainterPath()
+    path.addRoundedRect(inner, side * 0.22, side * 0.22)
+    painter.fillPath(path, gloss)
+
+    ink = QColor(theme.accent_text)
+    stroke = max(1.6, side * 0.085)
+    pen = QPen(ink, stroke, Qt.SolidLine, Qt.RoundCap, Qt.RoundJoin)
+    painter.setPen(pen)
+    painter.setBrush(Qt.NoBrush)
+
+    cx = rect.center().x()
+    top = rect.top() + side * 0.24
+    bottom = rect.top() + side * 0.70
+    painter.drawLine(QPointF(cx, top), QPointF(cx, bottom - stroke * 0.6))
+
+    head = QPainterPath()
+    head.moveTo(QPointF(cx - side * 0.16, bottom - side * 0.16))
+    head.lineTo(QPointF(cx, bottom))
+    head.lineTo(QPointF(cx + side * 0.16, bottom - side * 0.16))
+    painter.drawPath(head)
+
+    tray = QPainterPath()
+    tray.moveTo(QPointF(cx - side * 0.21, rect.top() + side * 0.79))
+    tray.lineTo(QPointF(cx + side * 0.21, rect.top() + side * 0.79))
+    painter.setPen(QPen(ink, stroke * 0.85, Qt.SolidLine, Qt.RoundCap))
+    painter.drawPath(tray)
+
+
+def logo_pixmap(size: int = 64, theme: Theme | None = None) -> QPixmap:
+    from ..themes import get_theme
+    local = theme or get_theme("mocha")
+    ratio = 2.0
+    pixmap = QPixmap(int(size * ratio), int(size * ratio))
+    pixmap.fill(Qt.transparent)
+    painter = QPainter(pixmap)
+    draw_logo(painter, QRectF(0, 0, size * ratio, size * ratio), local)
+    painter.end()
+    pixmap.setDevicePixelRatio(ratio)
+    return pixmap
+
+
+def logo_icon(theme: Theme, size: int = 64) -> QIcon:
+    icon = QIcon()
+    for s in (16, 24, 32, 48, 64, 128, 256):
+        icon.addPixmap(logo_pixmap(s, theme))
+    return icon
+
+
+def write_brand_files(theme: Theme, png_path: str, ico_path: str) -> None:
+    """Render the mark to disk (used by tools/build_assets.py)."""
+    from PySide6.QtGui import QImage
+    image = QImage(512, 512, QImage.Format_ARGB32)
+    image.fill(Qt.transparent)
+    painter = QPainter(image)
+    draw_logo(painter, QRectF(0, 0, 512, 512), theme)
+    painter.end()
+    image.save(png_path, "PNG")
+
+    sizes = [16, 24, 32, 48, 64, 128, 256]
+    frames = []
+    for s in sizes:
+        frames.append(logo_pixmap(s, theme).toImage())
+    if frames:
+        frames[-1].save(ico_path, "ICO")

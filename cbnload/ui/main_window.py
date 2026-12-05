@@ -1,0 +1,317 @@
+"""Main window: sidebar navigation, page stack, tray integration."""
+from __future__ import annotations
+
+from typing import Dict, List, Optional
+
+from PySide6.QtCore import QSize, Qt, QTimer, Signal
+from PySide6.QtGui import QAction, QCloseEvent, QIcon, QKeySequence, QShortcut
+from PySide6.QtWidgets import (
+    QApplication, QFrame, QHBoxLayout, QLabel, QMainWindow, QMenu,
+    QPushButton, QStackedWidget, QSystemTrayIcon, QVBoxLayout, QWidget,
+)
+
+from .. import APP_NAME, VERSION
+from ..manager import DownloadManager
+from ..models import human_speed
+from ..settings import SettingsStore
+from ..store import StateStore
+from ..themes import Theme, apply_theme, get_theme
+from .dialogs import AddDownloadDialog
+from .icons import icon, render_pixmap
+from .logo import logo_icon, logo_pixmap
+from .pages import AboutPage, HistoryPage, HomePage, QueuesPage, SchedulesPage
+from .settings_page import SettingsPage
+from .widgets import ToastHost, divider
+
+
+class Sidebar(QFrame):
+    navigate = Signal(int)
+    new_download = Signal()
+
+    def __init__(self, theme: Theme, parent=None) -> None:
+        super().__init__(parent)
+        self.setObjectName("Sidebar")
+        self.setFixedWidth(222)
+        self.theme = theme
+        layout = QVBoxLayout(self)
+        layout.setContentsMargins(16, 18, 16, 16)
+        layout.setSpacing(10)
+
+        brand_row = QHBoxLayout()
+        brand_row.setSpacing(10)
+        self.logo = QLabel()
+        self.logo.setFixedSize(36, 36)
+        self.logo.setPixmap(logo_pixmap(36, theme))
+        brand_row.addWidget(self.logo)
+        brand_col = QVBoxLayout()
+        brand_col.setSpacing(0)
+        name = QLabel("cbnLoad")
+        name.setProperty("role", "brand")
+        tag = QLabel("download manager")
+        tag.setProperty("role", "small")
+        brand_col.addWidget(name)
+        brand_col.addWidget(tag)
+        brand_row.addLayout(brand_col, 1)
+        layout.addLayout(brand_row)
+        layout.addSpacing(6)
+
+        self.new_btn = QPushButton("  New download")
+        self.new_btn.setProperty("variant", "accent")
+        self.new_btn.setCursor(Qt.PointingHandCursor)
+        self.new_btn.setMinimumHeight(38)
+        self.new_btn.clicked.connect(self.new_download)
+        layout.addWidget(self.new_btn)
+        layout.addSpacing(8)
+
+        self.nav_buttons: List[QPushButton] = []
+        entries = [
+            ("Downloads", "home"), ("Queues", "queue"), ("Scheduler", "clock"),
+            ("History", "history"), ("Settings", "settings"), ("About", "info"),
+        ]
+        for index, (text, icon_name) in enumerate(entries):
+            btn = QPushButton(f"  {text}")
+            btn.setObjectName("NavButton")
+            btn.setCheckable(True)
+            btn.setCursor(Qt.PointingHandCursor)
+            btn.setIconSize(QSize(17, 17))
+            btn.setProperty("icon_name", icon_name)
+            btn.setChecked(index == 0)
+            btn.clicked.connect(lambda _=False, i=index: self.navigate.emit(i))
+            layout.addWidget(btn)
+            self.nav_buttons.append(btn)
+
+        layout.addStretch(1)
+        layout.addWidget(divider())
+
+        self.speed = QLabel("Idle")
+        self.speed.setProperty("role", "small")
+        layout.addWidget(self.speed)
+        footer = QLabel(f"v{VERSION}  ·  ofx")
+        footer.setProperty("role", "small")
+        layout.addWidget(footer)
+        self.refresh_theme(theme)
+
+    def set_active(self, index: int) -> None:
+        for i, btn in enumerate(self.nav_buttons):
+            btn.setChecked(i == index)
+
+    def set_speed(self, bps: float) -> None:
+        self.speed.setText(f"{human_speed(bps)} total" if bps else "Idle")
+
+    def refresh_theme(self, theme: Theme) -> None:
+        self.theme = theme
+        self.logo.setPixmap(logo_pixmap(36, theme))
+        for btn in self.nav_buttons:
+            name = btn.property("icon_name")
+            colour = theme.accent if btn.isChecked() else theme.muted_sidebar
+            btn.setIcon(icon(name, colour, 18))
+
+
+class MainWindow(QMainWindow):
+    def __init__(self, store: StateStore, settings_store: SettingsStore) -> None:
+        super().__init__()
+        self.store = store
+        self.settings_store = settings_store
+        self.settings = settings_store.settings
+        self.theme = get_theme(self.settings.theme)
+        self._quitting = False
+        self._tray_hint_shown = False
+
+        self.manager = DownloadManager(store, settings_store, self)
+        self.setWindowTitle(f"{APP_NAME} — Download Manager")
+        self.setMinimumSize(1020, 700)
+        self.resize(1200, 800)
+        self.setWindowIcon(logo_icon(self.theme))
+
+        root = QWidget()
+        root.setObjectName("Root")
+        shell = QHBoxLayout(root)
+        shell.setContentsMargins(0, 0, 0, 0)
+        shell.setSpacing(0)
+
+        self.sidebar = Sidebar(self.theme)
+        shell.addWidget(self.sidebar)
+
+        self.stack = QStackedWidget()
+        shell.addWidget(self.stack, 1)
+        self.setCentralWidget(root)
+
+        self.home = HomePage(self.manager, self.theme)
+        self.queues = QueuesPage(self.manager, self.theme)
+        self.schedules = SchedulesPage(self.manager, self.theme)
+        self.history = HistoryPage(self.manager, self.theme)
+        self.settings_page = SettingsPage(self.manager, self.theme)
+        self.about = AboutPage(self.manager, self.theme)
+        self.pages = [self.home, self.queues, self.schedules, self.history,
+                      self.settings_page, self.about]
+        for page in self.pages:
+            self.stack.addWidget(page)
+
+        self.toasts = ToastHost(self, self.theme)
+
+        self.sidebar.navigate.connect(self._navigate)
+        self.sidebar.new_download.connect(self.open_new_download)
+        self.home.new_btn.clicked.connect(self.open_new_download)
+        self.settings_page.theme_selected.connect(self.set_theme)
+        self.manager.notified.connect(self._notify)
+        self.manager.overall_speed.connect(self.sidebar.set_speed)
+        self.manager.schedules_changed.connect(self._sync_scheduler)
+
+        QShortcut(QKeySequence("Ctrl+N"), self, activated=self.open_new_download)
+        QShortcut(QKeySequence("Ctrl+,"), self, activated=lambda: self._navigate(4))
+
+        self._build_tray()
+        self._restore_geometry()
+        self._navigate(0)
+
+        from ..scheduler import SchedulerService
+        self.scheduler = SchedulerService(store, self._fire_schedule)
+        self.scheduler.start()
+
+        if self.settings.retry_failed_on_start:
+            QTimer.singleShot(1200, self.manager.retry_failed)
+
+    # ----------------------------------------------------------------- tray
+    def _build_tray(self) -> None:
+        self.tray = QSystemTrayIcon(logo_icon(self.theme), self)
+        self.tray.setToolTip(f"{APP_NAME} {VERSION}")
+        menu = QMenu()
+        show_action = QAction("Show window", self)
+        show_action.triggered.connect(self._show_window)
+        pause_action = QAction("Pause all", self)
+        pause_action.triggered.connect(self.manager.pause_all)
+        resume_action = QAction("Resume all", self)
+        resume_action.triggered.connect(self.manager.resume_all)
+        quit_action = QAction("Quit", self)
+        quit_action.triggered.connect(self._quit)
+        for action in (show_action, pause_action, resume_action):
+            menu.addAction(action)
+        menu.addSeparator()
+        menu.addAction(quit_action)
+        self.tray.setContextMenu(menu)
+        self.tray.activated.connect(self._tray_activated)
+        self.tray.show()
+
+    def _tray_activated(self, reason) -> None:
+        if reason in (QSystemTrayIcon.Trigger, QSystemTrayIcon.DoubleClick):
+            self._show_window()
+
+    def _show_window(self) -> None:
+        self.showNormal()
+        self.raise_()
+        self.activateWindow()
+
+    def _notify(self, title: str, message: str) -> None:
+        if self.settings.notifications:
+            self.toasts.push(title, message)
+            if self.tray.isVisible() and not self.isVisible():
+                self.tray.showMessage(title, message, QSystemTrayIcon.Information, 4000)
+
+    # -------------------------------------------------------------- routing
+    def _navigate(self, index: int) -> None:
+        self.stack.setCurrentIndex(index)
+        self.sidebar.set_active(index)
+        page = self.pages[index]
+        page.on_show()
+        self.settings.last_page = ["home", "queues", "schedules", "history",
+                                   "settings", "about"][index]
+        self.settings_store.save(delay=1.0)
+
+    def open_new_download(self) -> None:
+        dialog = AddDownloadDialog(self.store, self.settings_store, self.theme, self)
+        if dialog.exec() != AddDownloadDialog.Accepted:
+            return
+        if dialog.schedule is not None:
+            self.store.add_schedule(dialog.schedule)
+            self.manager.schedules_changed.emit()
+            self.toasts.push("Scheduled", f"{dialog.schedule.name} · {dialog.schedule.at}")
+            return
+        if not dialog.created:
+            return
+        tasks = dialog.created
+        for task in tasks:
+            task.status = "Queued"
+        self.manager.add_tasks(tasks)
+        if dialog.action == "now":
+            for task in tasks:
+                self.manager.resume_task(task.id)
+        self._navigate(0)
+        label = tasks[0].display_title if len(tasks) == 1 else f"{len(tasks)} items"
+        self.toasts.push("Added to the bench", label)
+
+    def _fire_schedule(self, task) -> None:
+        self.manager.add_task(task)
+        self.toasts.push("Schedule fired", task.display_title)
+
+    def _sync_scheduler(self) -> None:
+        # SchedulerService reads the same store, so a signal is enough.
+        pass
+
+    # ---------------------------------------------------------------- theme
+    def set_theme(self, key: str) -> None:
+        if key == self.theme.key:
+            return
+        self.theme = apply_theme(QApplication.instance(), key)
+        self.settings.theme = key
+        self.settings_store.save()
+        self.sidebar.refresh_theme(self.theme)
+        for page in self.pages:
+            page.refresh_theme(self.theme)
+        self.toasts.set_theme(self.theme)
+        self.tray.setIcon(logo_icon(self.theme))
+        self.setWindowIcon(logo_icon(self.theme))
+        self.style().unpolish(self)
+        self.style().polish(self)
+        self.update()
+
+    # ------------------------------------------------------------- geometry
+    def _restore_geometry(self) -> None:
+        raw = self.settings.window_geometry
+        if raw:
+            try:
+                x, y, w, h = (int(v) for v in raw.split(","))
+                if w >= 900 and h >= 600:
+                    self.setGeometry(x, y, w, h)
+            except (ValueError, TypeError):
+                pass
+        try:
+            index = ["home", "queues", "schedules", "history",
+                     "settings", "about"].index(self.settings.last_page)
+            self._navigate(index)
+        except ValueError:
+            pass
+
+    def _save_geometry(self) -> None:
+        geo = self.geometry()
+        self.settings.window_geometry = f"{geo.x()},{geo.y()},{geo.width()},{geo.height()}"
+        self.settings_store.save_now()
+
+    # -------------------------------------------------------------- closing
+    def closeEvent(self, event: QCloseEvent) -> None:  # noqa: N802
+        if self._quitting or not self.settings.close_to_tray:
+            self._shutdown()
+            event.accept()
+            return
+        event.ignore()
+        self.hide()
+        if not self._tray_hint_shown and self.settings.notifications:
+            self._tray_hint_shown = True
+            self.tray.showMessage(
+                APP_NAME,
+                "Still running in the tray — queues and schedules keep going.",
+                QSystemTrayIcon.Information, 3500,
+            )
+
+    def _quit(self) -> None:
+        self._quitting = True
+        self._shutdown()
+        QApplication.instance().quit()
+
+    def _shutdown(self) -> None:
+        self._save_geometry()
+        try:
+            self.scheduler.stop()
+        except Exception:
+            pass
+        self.manager.shutdown()
+        self.tray.hide()
