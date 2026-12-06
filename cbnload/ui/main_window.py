@@ -19,10 +19,10 @@ from ..store import StateStore
 from ..themes import Theme, apply_theme, get_theme
 from .dialogs import AddDownloadDialog
 from .icons import icon, render_pixmap
-from .logo import logo_icon, logo_pixmap
+from .logo import badge_icon, logo_icon, logo_pixmap
 from .pages import AboutPage, HistoryPage, HomePage, QueuesPage, SchedulesPage
 from .settings_page import SettingsPage
-from .widgets import AuroraRoot, ToastHost, divider
+from .widgets import AuroraRoot, PressAnimator, ToastHost, divider
 
 
 class Sidebar(QFrame):
@@ -123,10 +123,11 @@ class MainWindow(QMainWindow):
         self.manager = DownloadManager(store, settings_store, self)
         self.setWindowTitle(f"{APP_NAME} — {tr('Media Downloader')}")
         self.setMinimumSize(1020, 700)
-        self.resize(1200, 800)
-        self.setWindowIcon(logo_icon(self.theme))
+        self.setWindowIcon(badge_icon(self.theme))
+        self._click_animator = PressAnimator(self)
+        QApplication.instance().installEventFilter(self._click_animator)
 
-        root = AuroraRoot(self.theme)
+        root = AuroraRoot(self.theme, style=self.settings.bg_animation)
         self.aurora = root
         shell = QHBoxLayout(root)
         shell.setContentsMargins(0, 0, 0, 0)
@@ -157,6 +158,9 @@ class MainWindow(QMainWindow):
         self.home.new_btn.clicked.connect(self.open_new_download)
         self.settings_page.theme_selected.connect(self.set_theme)
         self.settings_page.language_selected.connect(self.set_language)
+        self.settings_page.font_selected.connect(self.set_font)
+        self.settings_page.background_selected.connect(self.set_background)
+        self.settings_page.animations_toggled.connect(self.set_animations)
         self.manager.notified.connect(self._notify)
         self.manager.overall_speed.connect(self.sidebar.set_speed)
         self.manager.schedules_changed.connect(self._sync_scheduler)
@@ -178,7 +182,7 @@ class MainWindow(QMainWindow):
 
     # ----------------------------------------------------------------- tray
     def _build_tray(self) -> None:
-        self.tray = QSystemTrayIcon(logo_icon(self.theme), self)
+        self.tray = QSystemTrayIcon(badge_icon(self.theme), self)
         self.tray.setToolTip(f"{APP_NAME} {VERSION}")
         menu = QMenu()
         self.action_show = QAction("Show window", self)
@@ -273,7 +277,8 @@ class MainWindow(QMainWindow):
     def set_theme(self, key: str) -> None:
         if key == self.theme.key:
             return
-        self.theme = apply_theme(QApplication.instance(), key)
+        self.theme = apply_theme(QApplication.instance(), key,
+                                self.settings.font_family or "")
         self.settings.theme = key
         self.settings_store.save()
         self.sidebar.refresh_theme(self.theme)
@@ -281,28 +286,78 @@ class MainWindow(QMainWindow):
         for page in self.pages:
             page.refresh_theme(self.theme)
         self.toasts.set_theme(self.theme)
-        self.tray.setIcon(logo_icon(self.theme))
-        self.setWindowIcon(logo_icon(self.theme))
+        self.tray.setIcon(badge_icon(self.theme))
+        self.setWindowIcon(badge_icon(self.theme))
         self.style().unpolish(self)
         self.style().polish(self)
         self.update()
 
+    def set_font(self, family: str) -> None:
+        """Swap the UI typeface everywhere without a restart."""
+        self.settings.font_family = family
+        self.settings_store.save()
+        apply_theme(QApplication.instance(), self.theme.key, family)
+        self.refresh_theme()
+
+    def set_background(self, style: str) -> None:
+        self.settings.bg_animation = style
+        self.settings_store.save()
+        self.aurora.set_style(style)
+
+    def set_animations(self, enabled: bool) -> None:
+        self.settings.ui_animations = bool(enabled)
+        self.settings_store.save()
+        self._click_animator.enabled = bool(enabled)
+
+    def refresh_theme(self) -> None:
+        self.sidebar.refresh_theme(self.theme)
+        for page in self.pages:
+            page.refresh_theme(self.theme)
+        self.toasts.set_theme(self.theme)
+
     # ------------------------------------------------------------- geometry
     def _restore_geometry(self) -> None:
+        # Launch shape: never maximised, never touching the screen edge, and
+        # always opened in the middle. Only the *size* is remembered — a saved
+        # position is what used to leave the window parked half off screen.
         raw = self.settings.window_geometry
+        size: tuple[int, int] | None = None
         if raw:
             try:
-                x, y, w, h = (int(v) for v in raw.split(","))
+                _x, _y, w, h = (int(v) for v in raw.split(","))
                 if w >= 900 and h >= 600:
-                    self.setGeometry(x, y, w, h)
+                    size = (w, h)
             except (ValueError, TypeError):
                 pass
+        self._center_on_screen(size)
         try:
             index = ["home", "queues", "schedules", "history",
                      "settings", "about"].index(self.settings.last_page)
             self._navigate(index)
         except ValueError:
             pass
+
+    def _center_on_screen(self, size: tuple[int, int] | None = None) -> None:
+        """A centred window with breathing room from every screen edge."""
+        screen = self.screen() or QApplication.primaryScreen()
+        if screen is None:
+            self.resize(*(size or (1200, 800)))
+            return
+        area = screen.availableGeometry()
+        margin = max(24, int(min(area.width(), area.height()) * 0.035))
+        limit_w = max(900, area.width() - margin * 2)
+        limit_h = max(600, area.height() - margin * 2)
+        if size:
+            width, height = size
+        else:
+            width = int(min(area.width() * 0.78, 1320))
+            height = int(min(area.height() * 0.82, 880))
+        width = max(self.minimumWidth(), min(width, limit_w))
+        height = max(self.minimumHeight(), min(height, limit_h))
+        self.resize(width, height)
+        self.move(area.x() + (area.width() - width) // 2,
+                  area.y() + (area.height() - height) // 2)
+        self.setWindowState(self.windowState() & ~Qt.WindowMaximized)
 
     def _save_geometry(self) -> None:
         geo = self.geometry()

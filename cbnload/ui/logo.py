@@ -88,6 +88,62 @@ def logo_pixmap(size: int = 64, theme: Theme | None = None) -> QPixmap:
     return pixmap
 
 
+def badge_pixmap(size: int = 64, theme: Theme | None = None,
+                 circle: bool = True) -> QPixmap:
+    """The mark on a filled tile — the taskbar/tray variant.
+
+    The shipped logo is white-on-transparent, which disappears against a light
+    taskbar. This pins it to a themed plate: a circle by default, so it reads as
+    a proper badge next to the other tray icons.
+    """
+    from ..themes import get_theme
+    local = theme or get_theme("mocha")
+    ratio = 2.0
+    pixmap = QPixmap(int(size * ratio), int(size * ratio))
+    pixmap.fill(Qt.transparent)
+    painter = QPainter(pixmap)
+    painter.setRenderHint(QPainter.Antialiasing, True)
+    painter.setRenderHint(QPainter.SmoothPixmapTransform, True)
+    full = QRectF(0, 0, size * ratio, size * ratio)
+
+    plate = QPainterPath()
+    if circle:
+        plate.addEllipse(full)
+    else:
+        plate.addRoundedRect(full, size * ratio * 0.26, size * ratio * 0.26)
+    gradient = QLinearGradient(full.topLeft(), full.bottomRight())
+    gradient.setColorAt(0.0, QColor(local.accent))
+    gradient.setColorAt(1.0, QColor(local.accent_hover))
+    painter.fillPath(plate, gradient)
+
+    # A hairline keeps the circle from melting into a dark taskbar.
+    ring = QColor(255, 255, 255, 46)
+    painter.setPen(QPen(ring, max(1.0, size * ratio * 0.03)))
+    painter.setBrush(Qt.NoBrush)
+    painter.drawPath(plate)
+
+    inner = size * ratio * 0.66
+    mark = logo_pixmap(int(inner / ratio), local)
+    if not mark.isNull():
+        source = mark.toImage().scaled(
+            int(inner), int(inner), Qt.KeepAspectRatio, Qt.SmoothTransformation)
+        painter.drawImage(
+            QRectF((full.width() - inner) / 2, (full.height() - inner) / 2, inner, inner),
+            source,
+        )
+    painter.end()
+    pixmap.setDevicePixelRatio(ratio)
+    return pixmap
+
+
+def badge_icon(theme: Theme) -> QIcon:
+    """Multi-resolution badge icon for the window and the tray."""
+    icon = QIcon()
+    for s in (16, 20, 24, 32, 48, 64, 128, 256):
+        icon.addPixmap(badge_pixmap(s, theme))
+    return icon
+
+
 def logo_icon(theme: Theme, size: int = 64) -> QIcon:
     from ..paths import asset
     path = asset("logo.ico") or asset("logo.png")

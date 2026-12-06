@@ -12,13 +12,16 @@ from PySide6.QtWidgets import (
     QWidget,
 )
 
-from ..engines import COOKIE_BROWSERS, js_runtime_status
+from ..engines import (
+    AUDIO_LANGUAGES, COOKIE_BROWSERS, SUBTITLE_LANGUAGES, js_runtime_status,
+    normalize_language,
+)
 from ..i18n import LANGUAGES, apply_tree, current_language, tr
 from ..logger import log
 from ..manager import DownloadManager
 from ..netutil import test_proxy
 from ..settings import SettingsStore
-from ..themes import THEMES, THEME_ORDER, Theme
+from ..themes import FONTS, THEMES, THEME_ORDER, Theme
 from ..tools import ffmpeg_path, ffprobe_path, resolved_dir
 from .icons import icon, render_pixmap
 from .pages import BasePage
@@ -77,6 +80,9 @@ class ThemePreview(QFrame):
 class SettingsPage(BasePage):
     theme_selected = Signal(str)
     language_selected = Signal(str)
+    font_selected = Signal(str)
+    background_selected = Signal(str)
+    animations_toggled = Signal(bool)
     proxy_tested = Signal(bool, str)
 
     def __init__(self, manager: DownloadManager, theme: Theme, parent=None) -> None:
@@ -148,6 +154,7 @@ class SettingsPage(BasePage):
     def _toggle(self, card: Card, caption: str, attr: str, hint: str = "",
                 on_change: Optional[Callable[[bool], None]] = None) -> ToggleSwitch:
         switch = ToggleSwitch(bool(getattr(self.settings, attr)))
+        switch.setObjectName(f"Toggle_{attr}")
         switch.set_theme(self.theme)
 
         def handler(value: bool) -> None:
@@ -201,6 +208,50 @@ class SettingsPage(BasePage):
         self._row(card, "Language", language,
                   "The whole interface flips the moment you pick it.")
 
+        font = QComboBox()
+        font.setEditable(False)
+        for name in FONTS:
+            font.addItem(name, name)
+        index = font.findData(self.settings.font_family or FONTS[0])
+        if index < 0:
+            font.addItem(self.settings.font_family, self.settings.font_family)
+            index = font.count() - 1
+        font.setCurrentIndex(max(0, index))
+
+        def font_changed(_i: int) -> None:
+            name = font.currentData() or FONTS[0]
+            self.settings.font_family = name
+            self.settings_store.save()
+            self.font_selected.emit(name)
+
+        font.currentIndexChanged.connect(font_changed)
+        self._row(card, "Font", font,
+                  "Applies everywhere at once. JetBrains Mono is the default; "
+                  "Persian faces are listed too.")
+
+        background = QComboBox()
+        for label, key in (("Aurora (soft colour fields)", "aurora"),
+                           ("Waves (drifting bands)", "waves"),
+                           ("Grid (moving lattice)", "grid"),
+                           ("Orbits (rotating rings)", "orbits"),
+                           ("Off (flat background)", "off")):
+            background.addItem(label, key)
+        background.setCurrentIndex(max(0, background.findData(self.settings.bg_animation)))
+
+        def background_changed(_i: int) -> None:
+            key = background.currentData() or "aurora"
+            self.settings.bg_animation = key
+            self.settings_store.save()
+            self.background_selected.emit(key)
+
+        background.currentIndexChanged.connect(background_changed)
+        self._row(card, "Background", background,
+                  "Pick the animation behind your pages — or turn it off for speed.")
+
+        self._toggle(card, "Click animations", "ui_animations",
+                     "Buttons dip while pressed. Turn off for a plain, instant feel.",
+                     on_change=lambda value: self.animations_toggled.emit(value))
+
         grid = QGridLayout()
         grid.setSpacing(10)
         self.theme_previews = []
@@ -251,10 +302,25 @@ class SettingsPage(BasePage):
         self._row(card, "Default quality", quality)
 
         subs = QComboBox()
-        subs.addItems(["Off", "English", "Persian"])
-        subs.setCurrentText(self.settings.subtitles)
-        subs.currentTextChanged.connect(lambda text: self._set("subtitles", text))
-        self._row(card, "Subtitles", subs)
+        for caption, code in SUBTITLE_LANGUAGES:
+            subs.addItem(caption, code)
+        current = normalize_language(self.settings.subtitles, "off")
+        subs.setCurrentIndex(max(0, subs.findData(current)))
+        subs.currentIndexChanged.connect(
+            lambda _i: self._set("subtitles", subs.currentData() or "off"))
+        self._row(card, "Subtitles", subs,
+                  "“Original” downloads the captions in the video's own language.")
+
+        audio = QComboBox()
+        for caption, code in AUDIO_LANGUAGES:
+            audio.addItem(caption, code)
+        audio.setCurrentIndex(max(0, audio.findData(
+            (self.settings.audio_language or "original").lower())))
+        audio.currentIndexChanged.connect(
+            lambda _i: self._set("audio_language", audio.currentData() or "original"))
+        self._row(card, "Audio track", audio,
+                  "Original keeps the language the video was recorded in; picking "
+                  "another one downloads that dub when the site offers it.")
 
         card.body.addWidget(divider())
         self._toggle(card, "Save video description", "save_description",
@@ -418,7 +484,7 @@ class SettingsPage(BasePage):
 
     # --------------------------------------------------------------- network
     def _build_network(self) -> None:
-        card = self._card("Proxy", "HTTP or SOCKS5, applied to the engine and to proxy tests.")
+        card = self._card("Proxy", "HTTP, SOCKS5, or whatever the system already uses.")
         proxy = self.settings.proxy
         proxy_switch = ToggleSwitch(proxy.enabled)
         proxy_switch.set_theme(self.theme)
@@ -433,9 +499,21 @@ class SettingsPage(BasePage):
         kind = QComboBox()
         kind.addItem("HTTP", "http")
         kind.addItem("SOCKS5", "socks5")
+        kind.addItem("System proxy (VPN / Windows)", "system")
         kind.setCurrentIndex(max(0, kind.findData(proxy.kind)))
-        kind.currentIndexChanged.connect(lambda _: self._set_proxy("kind", kind.currentData()))
-        self._row(card, "Type", kind)
+
+        manual: list[QWidget] = []
+
+        def kind_changed(_i: int) -> None:
+            picked = kind.currentData() or "http"
+            self._set_proxy("kind", picked)
+            for widget in manual:
+                widget.setEnabled(picked != "system")
+
+        kind.currentIndexChanged.connect(kind_changed)
+        self._row(card, "Type", kind,
+                  "“System proxy” reuses the address Windows, Telegram or your VPN "
+                  "client already reference — nothing to retype.")
 
         host_row = QWidget()
         host_row.setMinimumWidth(340)
@@ -452,6 +530,7 @@ class SettingsPage(BasePage):
         self.proxy_port.valueChanged.connect(lambda v: self._set_proxy("port", v))
         host_layout.addWidget(self.proxy_host, 1)
         host_layout.addWidget(self.proxy_port)
+        manual.append(host_row)
         self._row(card, "Host and port", host_row)
 
         auth_row = QWidget()
@@ -470,7 +549,11 @@ class SettingsPage(BasePage):
             lambda: self._set_proxy("password", self.proxy_pass.text()))
         auth_layout.addWidget(self.proxy_user, 1)
         auth_layout.addWidget(self.proxy_pass, 1)
+        manual.append(auth_row)
         self._row(card, "Authentication", auth_row)
+
+        for widget in manual:
+            widget.setEnabled(not proxy.uses_system)
 
         test_row = QWidget()
         test_layout = QHBoxLayout(test_row)
@@ -494,6 +577,9 @@ class SettingsPage(BasePage):
         self.proxy_status.setText("Testing proxy…")
         self.proxy_status.setStyleSheet(f"color: {self.theme.muted};")
         proxies = self.settings.proxy_list()
+        if proxies is None and self.settings.proxy.uses_system:
+            from ..netutil import system_proxy
+            proxies = system_proxy()[0]
         if proxies is None:
             proxy_url = f"{'socks5h' if self.settings.proxy.kind == 'socks5' else 'http'}://" \
                         f"{self.settings.proxy.host}:{self.settings.proxy.port}"
@@ -507,7 +593,10 @@ class SettingsPage(BasePage):
                 ok, message = False, f"Proxy test failed: {exc}"
             if not self.settings.proxy.enabled:
                 message = f"Direct connection · {message}" if ok else message
-            self.proxy_tested.emit(ok, message)
+            try:
+                self.proxy_tested.emit(ok, message)
+            except RuntimeError:
+                pass          # the page was closed while the probe was running
 
         threading.Thread(target=worker, daemon=True).start()
 

@@ -144,17 +144,136 @@ THEMES: Dict[str, Theme] = {
         success="#4ade80", warning="#fbbf24", danger="#fb7185",
         sidebar_text="#84aec0",
     ),
+    # 11 ── sapphire
+    "sapphire": Theme(
+        key="sapphire", name="یاقوت کبود", subtitle="آبی نیمه‌شب · Dark",
+        light=False,
+        bg="#060c18", sidebar="#040913", surface="#0c1626", surface_alt="#132238",
+        border="#1e3450", text="#e6f0ff", muted="#8ba3c4",
+        accent="#3b82f6", accent_hover="#60a5fa", accent_text="#04101f",
+        success="#4ade80", warning="#fbbf24", danger="#fb7185",
+        sidebar_text="#89a1c0",
+    ),
+    # 12 ── pomegranate night
+    "anaar": Theme(
+        key="anaar", name="شب انار", subtitle="انارِ سرخ · Dark",
+        light=False,
+        bg="#14060f", sidebar="#100409", surface="#1f0a17", surface_alt="#2b0e1f",
+        border="#40152c", text="#ffe6f2", muted="#c79ab3",
+        accent="#e11d74", accent_hover="#f43f8e", accent_text="#1a0310",
+        success="#4ade80", warning="#fbbf24", danger="#fb7185",
+        sidebar_text="#c398ae",
+    ),
+    # 13 ── laughing pistachio
+    "pistachio": Theme(
+        key="pistachio", name="پستهٔ خندان", subtitle="سبزِ روشن · Light",
+        light=True,
+        bg="#fbfdf6", sidebar="#f2f7e8", surface="#f9fcf2", surface_alt="#eaf2dc",
+        border="#d7e3c4", text="#17200f", muted="#66755a",
+        accent="#65a30d", accent_hover="#84cc16", accent_text="#ffffff",
+        success="#15803d", warning="#b45309", danger="#be123c",
+        sidebar_text="#566549",
+    ),
+    # 14 ── old copper
+    "copper": Theme(
+        key="copper", name="مسِ کهنه", subtitle="مسی گرم · Dark",
+        light=False,
+        bg="#150d08", sidebar="#110a06", surface="#21140c", surface_alt="#2e1c10",
+        border="#452a18", text="#fdece0", muted="#c0a08a",
+        accent="#d97706", accent_hover="#f59e0b", accent_text="#170a03",
+        success="#86efac", warning="#fbbf24", danger="#fb7185",
+        sidebar_text="#b99a84",
+    ),
+    # 15 ── silver orchid
+    "orchid": Theme(
+        key="orchid", name="ارکیدهٔ نقره‌ای", subtitle="بنفش روشن · Light",
+        light=True,
+        bg="#fbf8ff", sidebar="#f4eefb", surface="#f9f4ff", surface_alt="#eee4fa",
+        border="#ddd0ef", text="#1a1226", muted="#6f6285",
+        accent="#a855f7", accent_hover="#8b5cf6", accent_text="#ffffff",
+        success="#15803d", warning="#b45309", danger="#be123c",
+        sidebar_text="#5f5276",
+    ),
+    # 16 ── forge ember
+    "ember": Theme(
+        key="ember", name="اخگر کوره", subtitle="نارنجی زغال · Dark",
+        light=False,
+        bg="#140a06", sidebar="#100704", surface="#20110a", surface_alt="#2d1810",
+        border="#452415", text="#ffefe4", muted="#c49a86",
+        accent="#f97316", accent_hover="#fb923c", accent_text="#170802",
+        success="#4ade80", warning="#fcd34d", danger="#fb7185",
+        sidebar_text="#bd9380",
+    ),
+    # 17 ── calm jade
+    "jade": Theme(
+        key="jade", name="یشمِ آرام", subtitle="یشم روشن · Light",
+        light=True,
+        bg="#f6fbf8", sidebar="#eaf5ef", surface="#f3faf6", surface_alt="#e2f1e9",
+        border="#c9e2d5", text="#0e1f18", muted="#5b7a6c",
+        accent="#10b981", accent_hover="#34d399", accent_text="#ffffff",
+        success="#15803d", warning="#b45309", danger="#be123c",
+        sidebar_text="#4f6b5e",
+    ),
+    # 18 ── night stone
+    "obsidian": Theme(
+        key="obsidian", name="سنگِ شب", subtitle="ابسیدین · Dark",
+        light=False,
+        bg="#070a0c", sidebar="#050708", surface="#0e1418", surface_alt="#162025",
+        border="#223237", text="#e7f1f3", muted="#8aa0a6",
+        accent="#67e8f9", accent_hover="#22d3ee", accent_text="#04141a",
+        success="#4ade80", warning="#fbbf24", danger="#fb7185",
+        sidebar_text="#879ca2",
+    ),
+    # 19 ── damask rose
+    "rose": Theme(
+        key="rose", name="گلِ محمدی", subtitle="صورتی خاکی · Light",
+        light=True,
+        bg="#fff9fa", sidebar="#fdeff2", surface="#fff5f7", surface_alt="#fbe4ea",
+        border="#f2ccd6", text="#21121a", muted="#7d6470",
+        accent="#f43f5e", accent_hover="#fb7185", accent_text="#ffffff",
+        success="#15803d", warning="#b45309", danger="#be123c",
+        sidebar_text="#6d5560",
+    ),
+    # 20 ── cool mint
+    "mint": Theme(
+        key="mint", name="نعنای خنک", subtitle="فیروزه‌ای روشن · Light",
+        light=True,
+        bg="#f7fdfb", sidebar="#ebf9f4", surface="#f2fcf8", surface_alt="#dff5ec",
+        border="#c6e9db", text="#0d1f19", muted="#587a6d",
+        accent="#14b8a6", accent_hover="#2dd4bf", accent_text="#ffffff",
+        success="#15803d", warning="#b45309", danger="#be123c",
+        sidebar_text="#4c6b5f",
+    ),
 }
 
 THEME_ORDER = ["mocha", "sky", "crimson", "amoled", "liberty",
-               "gold", "lotus", "moonlight", "saffron", "gulf"]
+               "gold", "lotus", "moonlight", "saffron", "gulf",
+               "sapphire", "anaar", "pistachio", "copper", "orchid",
+               "ember", "jade", "obsidian", "rose", "mint"]
+
+# Fonts offered in Settings. First entry is the shipped default.
+FONTS = [
+    "JetBrains Mono", "Cascadia Code", "Fira Code", "Consolas",
+    "Inter", "Segoe UI", "Segoe UI Variable Text", "Tahoma",
+    "Vazirmatn", "Vazir", "Sahel", "Estedad", "Noto Sans", "Noto Naskh Arabic",
+]
+DEFAULT_FONT = "JetBrains Mono"
+
+# Families tried after the chosen one, so CJK and Persian glyphs still resolve.
+FONT_FALLBACK = ["Vazirmatn", "Segoe UI", "Tahoma", "Noto Sans", "Inter"]
+
+
+def font_stack(family: str = "") -> str:
+    chosen = (family or DEFAULT_FONT).strip() or DEFAULT_FONT
+    ordered = [chosen] + [f for f in FONT_FALLBACK if f.lower() != chosen.lower()]
+    return ", ".join(f'"{name}"' for name in ordered) + ", sans-serif"
 
 
 def get_theme(key: str) -> Theme:
     return THEMES.get(key) or THEMES["mocha"]
 
 
-def build_qss(t: Theme) -> str:
+def build_qss(t: Theme, font_family: str = "") -> str:
     soft_accent = QColor(t.accent)
     soft_accent.setAlpha(46)
     softer_accent = QColor(t.accent)
@@ -163,7 +282,7 @@ def build_qss(t: Theme) -> str:
     track.setAlpha(18)
     return f"""
 * {{
-    font-family: "Vazirmatn", "Segoe UI Variable Text", "Segoe UI", "Tahoma", "Inter", sans-serif;
+    font-family: {font_stack(font_family)};
     outline: none;
 }}
 QWidget {{
@@ -391,9 +510,13 @@ QFrame#QueueBadge {{
 """
 
 
-def apply_theme(app: QApplication, key: str) -> Theme:
+def apply_theme(app: QApplication, key: str, font_family: str = "") -> Theme:
     theme = get_theme(key)
-    app.setStyleSheet(build_qss(theme))
+    app.setStyleSheet(build_qss(theme, font_family))
+    if font_family:
+        base = app.font()
+        base.setFamily(font_family)
+        app.setFont(base)
     palette = QPalette()
     palette.setColor(QPalette.Window, QColor(theme.bg))
     palette.setColor(QPalette.WindowText, QColor(theme.text))

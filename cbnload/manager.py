@@ -455,7 +455,9 @@ class DownloadManager(QObject):
 
         output, info = engine.download(
             task.url, folder, quality=quality, audio_only=audio_only,
-            subtitles=task.subtitles, outtmpl=template,
+            subtitles=task.subtitles or settings.subtitles,
+            audio_language=task.audio_language or settings.audio_language,
+            outtmpl=template,
             merge_container=str(getattr(settings, "merge_container", "auto") or "auto"),
             on_progress=progress, on_status=status, on_info=got_info,
         )

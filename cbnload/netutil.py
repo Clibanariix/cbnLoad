@@ -1,6 +1,7 @@
 """Shared networking helpers: token-bucket throttle, UA, proxy probe."""
 from __future__ import annotations
 
+import os
 import threading
 import time
 from typing import Optional
@@ -134,3 +135,84 @@ def test_proxy(proxies: Optional[dict], timeout: float = 8.0) -> tuple[bool, str
 def _short(exc: BaseException, limit: int = 180) -> str:
     text = " ".join(str(exc).split())
     return text if len(text) <= limit else text[: limit - 1] + "…"
+
+
+def _windows_proxy() -> tuple[Optional[str], str]:
+    """Read the machine-wide proxy Windows (and Telegram) already use."""
+    if os.name != "nt":
+        return None, ""
+    try:
+        import winreg
+    except Exception:
+        return None, ""
+    key_path = r"Software\Microsoft\Windows\CurrentVersion\Internet Settings"
+    try:
+        with winreg.OpenKey(winreg.HKEY_CURRENT_USER, key_path) as key:
+            def value(name: str):
+                try:
+                    return winreg.QueryValueEx(key, name)[0]
+                except OSError:
+                    return None
+
+            auto = value("AutoConfigURL")
+            server = value("ProxyServer")
+            enabled = value("ProxyEnable")
+            override = value("ProxyOverride") or ""
+        if isinstance(enabled, int) and enabled and server:
+            server = str(server).strip()
+            if "=" in server:
+                parts = {}
+                for chunk in server.split(";"):
+                    if "=" in chunk:
+                        scheme, address = chunk.split("=", 1)
+                        parts[scheme.strip().lower()] = address.strip()
+                address = parts.get("https") or parts.get("http") or next(iter(parts.values()), "")
+            else:
+                address = server.split(";")[0].strip()
+            if address and "://" not in address:
+                address = "http://" + address
+            if address:
+                return address, override
+        return None, ""
+    except OSError:
+        return None, ""
+
+
+def _env_proxy() -> Optional[str]:
+    for name in ("HTTPS_PROXY", "https_proxy", "HTTP_PROXY", "http_proxy",
+                 "ALL_PROXY", "all_proxy"):
+        value = os.environ.get(name)
+        if value:
+            value = value.strip()
+            if value and "://" not in value:
+                value = "http://" + value
+            return value
+    return None
+
+
+def system_proxy() -> tuple[Optional[dict], str]:
+    """The proxy the operating system is configured with, VPN clients included.
+
+    Returns ``(proxies, description)``; ``proxies`` is ``None`` when the system
+    is on a direct connection so the caller keeps behaving as before.
+    """
+    url, override = _windows_proxy()
+    source = "Windows"
+    if not url:
+        url = _env_proxy()
+        source = "environment"
+    if not url:
+        return None, "No system proxy is configured — using a direct connection."
+    clean = url.split("://", 1)
+    scheme = clean[0].lower() if len(clean) == 2 else "http"
+    if scheme.startswith("socks"):
+        scheme = "socks5h"
+        body = clean[-1]
+        url = f"{scheme}://{body}"
+    elif scheme not in ("http", "https"):
+        url = "http://" + clean[-1]
+    label = url.split("@")[-1]
+    note = f"Using the {source} proxy {label}"
+    if override:
+        note += " (Windows bypass list is ignored)"
+    return {"http": url, "https": url}, note

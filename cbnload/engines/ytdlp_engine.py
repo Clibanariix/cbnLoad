@@ -21,11 +21,119 @@ import yt_dlp
 
 from ..logger import log
 from ..models import safe_name
+from .challenge import install as _install_challenge
+
+_install_challenge()
 
 ProgressFn = Callable[[int, int, float, float], None]
 
-_SUBTITLE_LANGS = {"English": ["en", "en-US", "en-GB"], "Persian": ["fa", "fa-IR"]}
+# Label -> language code. The code (not the label) is what gets stored, so the
+# choice survives a language switch and never depends on translated text.
+SUBTITLE_LANGUAGES = [
+    ("Off", "off"),
+    ("Original audio language", "original"),
+    ("English", "en"),
+    ("Persian", "fa"),
+    ("Arabic", "ar"),
+    ("Turkish", "tr"),
+    ("Spanish", "es"),
+    ("French", "fr"),
+    ("German", "de"),
+    ("Italian", "it"),
+    ("Portuguese", "pt"),
+    ("Russian", "ru"),
+    ("Chinese", "zh"),
+    ("Japanese", "ja"),
+    ("Korean", "ko"),
+    ("Hindi", "hi"),
+    ("Dutch", "nl"),
+    ("Ukrainian", "uk"),
+    ("All available", "all"),
+]
+
+AUDIO_LANGUAGES = [
+    ("Original audio language", "original"),
+    ("English", "en"),
+    ("Persian", "fa"),
+    ("Arabic", "ar"),
+    ("Turkish", "tr"),
+    ("Spanish", "es"),
+    ("French", "fr"),
+    ("German", "de"),
+    ("Italian", "it"),
+    ("Portuguese", "pt"),
+    ("Russian", "ru"),
+    ("Chinese", "zh"),
+    ("Japanese", "ja"),
+    ("Korean", "ko"),
+    ("Hindi", "hi"),
+]
+
+# Legacy values written by earlier builds.
+_LEGACY_LANGS = {"Off": "off", "English": "en", "Persian": "fa"}
+
 _AUDIO_FORMATS = ("mp3", "m4a", "opus", "flac", "wav")
+
+
+def normalize_language(value: str, default: str = "off") -> str:
+    """Accept a code or a legacy label and return the code."""
+    text = str(value or "").strip()
+    if not text:
+        return default
+    if text in _LEGACY_LANGS:
+        return _LEGACY_LANGS[text]
+    lowered = text.lower()
+    for _label, code in SUBTITLE_LANGUAGES:
+        if lowered == code:
+            return code
+    return default
+
+
+def subtitle_codes(value: str, info_language: str = "") -> List[str]:
+    """Resolve a stored choice into yt-dlp ``subtitleslangs`` entries."""
+    code = normalize_language(value, "off")
+    if code == "off":
+        return []
+    if code == "all":
+        return ["all"]
+    if code == "original":
+        base = (info_language or "").split("-")[0].lower()
+        return [base] if base else ["en"]
+    return [code, code + "-*", code + "_*"]
+
+
+def _fmt_langs(codes: List[str]) -> List[str]:
+    """yt-dlp matches exact codes or regex; ``en-*`` needs ``regex:``."""
+    out: List[str] = []
+    for code in codes:
+        if code in ("all",) or code.isalpha() and len(code) <= 3:
+            out.append(code)
+        else:
+            out.append("regex:" + code.replace("*", ".*"))
+    # A bare code is also allowed to match regional variants.
+    expanded: List[str] = []
+    for code in out:
+        expanded.append(code)
+        if code.isalpha() and len(code) <= 3 and code != "all":
+            expanded.append("regex:" + code + "-.*")
+    return list(dict.fromkeys(expanded))
+
+
+def _original_language(info: Dict[str, Any]) -> str:
+    """Best guess at the language the video was actually recorded in."""
+    for key in ("language", "original_language", "default_audio_language"):
+        value = info.get(key)
+        if isinstance(value, str) and value.strip():
+            return value.strip().lower()
+    counted: Dict[str, int] = {}
+    for fmt in info.get("formats") or []:
+        lang = fmt.get("language")
+        if isinstance(lang, str) and lang.strip():
+            key = lang.strip().lower()
+            counted[key] = counted.get(key, 0) + 1
+    if counted:
+        return max(counted.items(), key=lambda item: item[1])[0]
+    return ""
 
 _BROWSER_KEYS = {
     "chrome": "chrome", "edge": "edge", "firefox": "firefox", "brave": "brave",
@@ -168,6 +276,10 @@ def _friendly(exc: Exception, media: MediaOptions) -> RuntimeError:
     if "unable to download webpage" in lowered and "410" in text:
         return RuntimeError("The page responded 410 Gone — the link is dead or the video "
                            "was removed.")
+    if "phantomjs" in lowered or "phantom" in lowered:
+        return RuntimeError("This site put up a JavaScript bot check. cbnLoad solves it "
+                           "with its built-in engine — update the app and retry, or pick "
+                           "the browser you are signed in with under Settings → Media.")
     if "ffmpeg" in lowered and "not" in lowered:
         return RuntimeError("FFmpeg is required to merge this format. Set the FFmpeg "
                            "folder in Settings → Tools.")
@@ -217,11 +329,56 @@ def _score(fmt: Dict[str, Any]) -> tuple:
     )
 
 
-def choose_format(info: Dict[str, Any], max_height: int) -> tuple[str, Optional[str], str, bool]:
+def _audio_preference(audio_language: str, info: Dict[str, Any]) -> str:
+    code = str(audio_language or "original").strip().lower()
+    if code in ("", "original", "auto", "default"):
+        return _original_language(info)
+    return code.split("-")[0]
+
+
+def _pick_audio(audios: List[Dict[str, Any]], wanted: str) -> Dict[str, Any]:
+    """Prefer the track the user asked for, then the original recording.
+
+    YouTube serves *dubbed* audio tracks as ordinary audio formats. Sorting by
+    bitrate alone picks a translation whenever the dub happens to be encoded a
+    little higher, which is exactly how a request for the English original came
+    back in Japanese.
+    """
+
+    def base(fmt: Dict[str, Any]) -> str:
+        value = fmt.get("language")
+        return value.split("-")[0].lower() if isinstance(value, str) else ""
+
+    def note(fmt: Dict[str, Any]) -> str:
+        return " ".join(str(fmt.get("format_note") or "").lower().split())
+
+    def original_rank(fmt: Dict[str, Any]) -> int:
+        text = note(fmt)
+        if "original" in text or "default" in text:
+            return 2
+        if fmt.get("is_original") or fmt.get("original"):
+            return 2
+        return 1 if base(fmt) == wanted else 0
+
+    return max(
+        audios,
+        key=lambda f: (
+            1 if wanted and base(f) == wanted else 0,
+            original_rank(f),
+            float(f.get("abr") or 0),
+            float(f.get("tbr") or 0),
+            1 if f.get("ext") == "m4a" else 0,
+        ),
+    )
+
+
+def choose_format(info: Dict[str, Any], max_height: int,
+                  audio_language: str = "original") -> tuple[str, Optional[str], str, bool]:
     """Return (format_selector, merge_container, label, expect_audio)."""
     formats = [f for f in (info.get("formats") or []) if f.get("format_id")]
     videos = [f for f in formats if _has_video(f)]
     audios = [f for f in formats if _has_audio(f) and not _has_video(f)]
+    wanted_audio = _audio_preference(audio_language, info)
 
     within = [f for f in videos if not _height(f) or _height(f) <= max_height]
     if not within:
@@ -235,11 +392,7 @@ def choose_format(info: Dict[str, Any], max_height: int) -> tuple[str, Optional[
     video_only = [f for f in within if not _has_audio(f)]
     if video_only and audios:
         best_video = max(video_only, key=_score)
-        best_audio = max(
-            audios,
-            key=lambda f: (float(f.get("abr") or 0), float(f.get("tbr") or 0),
-                           1 if f.get("ext") == "m4a" else 0),
-        )
+        best_audio = _pick_audio(audios, wanted_audio)
         v_ext = (best_video.get("ext") or "").lower()
         a_ext = (best_audio.get("ext") or "").lower()
         v_codec = (best_video.get("vcodec") or "").lower()
@@ -507,7 +660,8 @@ class YtDlpEngine:
 
     def download(self, url: str, folder: str, quality: int = 1080,
                  audio_only: bool = False, audio_format: str = "mp3",
-                 subtitles: str = "Off", outtmpl: str = "%(title)s.%(ext)s",
+                 subtitles: str = "off", audio_language: str = "original",
+                 outtmpl: str = "%(title)s.%(ext)s",
                  merge_container: str = "auto",
                  on_progress: Optional[ProgressFn] = None,
                  on_status: Optional[Callable[[str], None]] = None,
@@ -582,7 +736,14 @@ class YtDlpEngine:
                 pass
 
         if audio_only:
-            opts["format"] = "bestaudio/best"
+            wanted = _audio_preference(audio_language, info)
+            audio_formats = [f for f in (info.get("formats") or [])
+                             if _has_audio(f) and not _has_video(f)]
+            if audio_formats:
+                best = _pick_audio(audio_formats, wanted)
+                opts["format"] = f"{best['format_id']}/bestaudio/best"
+            else:
+                opts["format"] = "bestaudio/best"
             opts["postprocessors"] = [{
                 "key": "FFmpegExtractAudio",
                 "preferredcodec": audio_format if audio_format in _AUDIO_FORMATS else "mp3",
@@ -591,7 +752,7 @@ class YtDlpEngine:
             label = f"audio · {audio_format}"
         else:
             try:
-                selector, container, label, _ = choose_format(info, quality)
+                selector, container, label, _ = choose_format(info, quality, audio_language)
             except RuntimeError:
                 # Direct media URLs and some extractors expose a single stream
                 # with no format table; let yt-dlp pick its own best.
@@ -602,7 +763,7 @@ class YtDlpEngine:
             if container:
                 opts["merge_output_format"] = container
 
-        langs = _SUBTITLE_LANGS.get(subtitles or "Off", [])
+        langs = _fmt_langs(subtitle_codes(subtitles, _original_language(info)))
         if langs and not audio_only:
             opts.update({
                 "writesubtitles": True,

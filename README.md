@@ -70,7 +70,7 @@ toggles, hover states, filterable download list, real empty states. The
 animated aurora backdrop drifts per theme, and dialogs are painted by the same
 stylesheet, so **دانلود جدید** wears the current theme too.
 
-**Themes** — ten palettes, Persian names, applied live with the logo, tray icon
+**Themes** — twenty palettes, Persian names, applied live with the logo, tray icon
 and every page repainted instantly:
 
 | key | name |

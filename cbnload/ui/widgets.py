@@ -5,8 +5,8 @@ import math
 from typing import Optional
 
 from PySide6.QtCore import (
-    Property, QEasingCurve, QPoint, QPropertyAnimation, QRectF, QSize, Qt, QTimer,
-    Signal,
+    Property, QEasingCurve, QObject, QPoint, QPropertyAnimation, QRectF, QSize,
+    Qt, QTimer, Signal,
 )
 from PySide6.QtGui import (
     QColor, QFont, QLinearGradient, QPainter, QPainterPath, QPen, QRadialGradient,
@@ -160,16 +160,22 @@ class ToggleSwitch(QWidget):
 
 
 class AuroraRoot(QWidget):
-    """Window backdrop: slow drifting colour fields instead of a flat fill.
+    """Window backdrop: a drifting scene instead of a flat fill.
 
-    Painted by hand so every theme gets its own glow while pages stay
-    transparent on top of it. Stops animating while the window is hidden.
+    Five looks share one paint loop, picked in Settings under *Background*:
+    ``aurora`` (soft colour fields), ``waves`` (sine bands), ``grid`` (a slowly
+    drifting lattice), ``orbits`` (rotating rings) and ``off`` (flat fill, no
+    painting cost). Animation stops whenever the window is hidden.
     """
 
-    def __init__(self, theme: Theme, parent: Optional[QWidget] = None) -> None:
+    STYLES = ("aurora", "waves", "grid", "orbits", "off")
+
+    def __init__(self, theme: Theme, parent: Optional[QWidget] = None,
+                 style: str = "aurora") -> None:
         super().__init__(parent)
         self.setObjectName("Root")
         self._theme = theme
+        self._style = style if style in self.STYLES else "aurora"
         self._phase = 0.0
         self._timer = QTimer(self)
         self._timer.setInterval(60)
@@ -180,26 +186,33 @@ class AuroraRoot(QWidget):
         self._theme = theme
         self.update()
 
+    def set_style(self, style: str) -> None:
+        self._style = style if style in self.STYLES else "aurora"
+        if self._style == "off":
+            self._timer.stop()
+        elif self.isVisible():
+            self._timer.start()
+        self.update()
+
+    def style_name(self) -> str:
+        return self._style
+
     def _tick(self) -> None:
         self._phase = (self._phase + 0.012) % (2 * math.pi)
         self.update()
 
     def showEvent(self, event) -> None:  # noqa: N802
         super().showEvent(event)
-        if not self._timer.isActive():
+        if not self._timer.isActive() and self._style != "off":
             self._timer.start()
 
     def hideEvent(self, event) -> None:  # noqa: N802
         super().hideEvent(event)
         self._timer.stop()
 
-    def paintEvent(self, event) -> None:  # noqa: N802
+    # ------------------------------------------------------------- painters
+    def _paint_aurora(self, painter: QPainter, width: int, height: int) -> None:
         theme = self._theme
-        painter = QPainter(self)
-        painter.setRenderHint(QPainter.Antialiasing, True)
-        painter.fillRect(self.rect(), QColor(theme.bg))
-
-        width, height = max(1, self.width()), max(1, self.height())
         base_alpha = (30, 22, 13) if theme.light else (52, 36, 22)
         blobs = (
             (theme.accent, 0.0, 0.36, base_alpha[0]),
@@ -219,7 +232,161 @@ class AuroraRoot(QWidget):
             gradient.setColorAt(0.55, QColor(inner.red(), inner.green(), inner.blue(), alpha // 3))
             gradient.setColorAt(1.0, outer)
             painter.fillRect(self.rect(), gradient)
+
+    def _glow(self, painter: QPainter, cx: float, cy: float, radius: float,
+              colour: str, alpha: int) -> None:
+        inner = QColor(colour)
+        inner.setAlpha(alpha)
+        outer = QColor(colour)
+        outer.setAlpha(0)
+        gradient = QRadialGradient(cx, cy, radius)
+        gradient.setColorAt(0.0, inner)
+        gradient.setColorAt(0.55, QColor(inner.red(), inner.green(), inner.blue(), alpha // 3))
+        gradient.setColorAt(1.0, outer)
+        painter.fillRect(self.rect(), gradient)
+
+    def _paint_waves(self, painter: QPainter, width: int, height: int) -> None:
+        theme = self._theme
+        self._glow(painter, width * 0.75, height * 0.18,
+                   max(width, height) * 0.5, theme.accent,
+                   26 if theme.light else 44)
+        bands = 5
+        step = max(6.0, height / 90.0)
+        for index in range(bands):
+            colour = QColor(theme.accent if index % 2 == 0 else theme.accent_hover)
+            colour.setAlpha(16 if theme.light else 30)
+            pen = QPen(colour, max(1.0, height / 900.0 * 4))
+            painter.setPen(pen)
+            base = height * (0.12 + 0.19 * index)
+            amplitude = height * (0.045 + 0.012 * index)
+            offset = self._phase + index * 0.9
+            path = QPainterPath()
+            x = 0.0
+            first = True
+            while x <= width:
+                y = base + math.sin((x / max(1.0, width)) * math.pi * 3.0 + offset) * amplitude
+                if first:
+                    path.moveTo(x, y)
+                    first = False
+                else:
+                    path.lineTo(x, y)
+                x += step * 3
+            painter.drawPath(path)
+
+    def _paint_grid(self, painter: QPainter, width: int, height: int) -> None:
+        theme = self._theme
+        self._glow(painter, width * 0.3, height * 0.75,
+                   max(width, height) * 0.45, theme.accent_hover,
+                   22 if theme.light else 40)
+        cell = 46.0
+        drift = (self._phase * 18.0) % cell
+        colour = QColor(theme.accent)
+        colour.setAlpha(16 if theme.light else 30)
+        painter.setPen(QPen(colour, 1))
+        x = -cell + drift
+        while x <= width:
+            painter.drawLine(int(x), 0, int(x), height)
+            x += cell
+        y = -cell + drift
+        while y <= height:
+            painter.drawLine(0, int(y), width, int(y))
+            y += cell
+        dot = QColor(theme.accent_hover)
+        dot.setAlpha(90 if theme.light else 130)
+        painter.setPen(Qt.NoPen)
+        painter.setBrush(dot)
+        pulse = 2.4 + 1.4 * math.sin(self._phase * 1.6)
+        span = cell * 2
+        gy = -span + drift
+        row = 0
+        while gy <= height:
+            gx = -span + drift + (cell if row % 2 else 0)
+            while gx <= width:
+                painter.drawEllipse(QRectF(gx - pulse / 2, gy - pulse / 2, pulse, pulse))
+                gx += span
+            gy += span
+            row += 1
+        painter.setBrush(Qt.NoBrush)
+
+    def _paint_orbits(self, painter: QPainter, width: int, height: int) -> None:
+        theme = self._theme
+        cx, cy = width * 0.5, height * 0.42
+        self._glow(painter, cx, cy, max(width, height) * 0.55, theme.accent,
+                   24 if theme.light else 42)
+        for index, factor in enumerate((0.22, 0.33, 0.46)):
+            colour = QColor(theme.accent_hover if index % 2 else theme.accent)
+            colour.setAlpha(40 if theme.light else 62)
+            painter.setPen(QPen(colour, 1.4))
+            radius = min(width, height) * factor
+            painter.drawEllipse(QRectF(cx - radius, cy - radius, radius * 2, radius * 2))
+            angle = self._phase * (1.0 + index * 0.35) + index
+            px = cx + math.cos(angle) * radius
+            py = cy + math.sin(angle) * radius
+            body = QColor(theme.accent_hover)
+            body.setAlpha(150 if theme.light else 210)
+            painter.setPen(Qt.NoPen)
+            painter.setBrush(body)
+            painter.drawEllipse(QRectF(px - 3.2, py - 3.2, 6.4, 6.4))
+            painter.setBrush(Qt.NoBrush)
+
+    def paintEvent(self, event) -> None:  # noqa: N802
+        theme = self._theme
+        painter = QPainter(self)
+        painter.setRenderHint(QPainter.Antialiasing, True)
+        painter.fillRect(self.rect(), QColor(theme.bg))
+        width, height = max(1, self.width()), max(1, self.height())
+        painter_fn = {
+            "aurora": self._paint_aurora,
+            "waves": self._paint_waves,
+            "grid": self._paint_grid,
+            "orbits": self._paint_orbits,
+        }.get(self._style)
+        if painter_fn is not None:
+            painter_fn(painter, width, height)
         painter.end()
+
+
+class PressAnimator(QObject):
+    """Short, cheap click feedback for every button in the app.
+
+    Installed as an application-wide event filter so it costs no per-widget
+    code. It only dips the button's opacity for ~110 ms; layout is untouched.
+    """
+
+    def __init__(self, parent: Optional[QObject] = None) -> None:
+        super().__init__(parent)
+        self.enabled = True
+        self._effects: dict = {}
+        self._anims: list = []
+
+    def eventFilter(self, obj, event) -> bool:  # noqa: N802
+        if not self.enabled:
+            return False
+        try:
+            from PySide6.QtCore import QEvent
+            from PySide6.QtWidgets import QAbstractButton, QGraphicsOpacityEffect
+            if event.type() in (QEvent.MouseButtonPress, QEvent.MouseButtonRelease) \
+                    and isinstance(obj, QAbstractButton) and obj.isVisible() \
+                    and obj.isEnabled():
+                effect = self._effects.get(id(obj))
+                if effect is None or effect.parent() is not obj:
+                    effect = QGraphicsOpacityEffect(obj)
+                    effect.setOpacity(1.0)
+                    obj.setGraphicsEffect(effect)
+                    self._effects[id(obj)] = effect
+                target = 0.62 if event.type() == QEvent.MouseButtonPress else 1.0
+                anim = QPropertyAnimation(effect, b"opacity", self)
+                anim.setDuration(90)
+                anim.setStartValue(effect.opacity())
+                anim.setEndValue(target)
+                anim.setEasingCurve(QEasingCurve.OutQuad)
+                anim.start()
+                self._anims.append(anim)
+                if len(self._anims) > 24:
+                    self._anims = self._anims[-24:]
+        except Exception:
+            return False
+        return False
 
 
 class GradientProgress(QWidget):

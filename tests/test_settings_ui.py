@@ -119,7 +119,8 @@ class SettingsPageTests(unittest.TestCase):
     def test_toggle_click_updates_settings(self):
         switches = self.page.findChildren(ToggleSwitch)
         self.assertTrue(switches, "settings page exposes toggles")
-        target = switches[0]
+        target = self.page.findChild(ToggleSwitch, "Toggle_save_description")
+        self.assertIsNotNone(target, "description toggle is reachable by name")
         before = target.isChecked()
         expected = self.settings.settings.save_description
         QTest.mouseClick(target, Qt.LeftButton, Qt.NoModifier, QPoint(20, 13))
@@ -135,7 +136,7 @@ class SettingsPageTests(unittest.TestCase):
         self.assertEqual(self.app.property("theme_key"), "mocha")
 
     def test_media_controls_exist(self):
-        self.assertEqual(len(self.page.theme_previews), 10)
+        self.assertEqual(len(self.page.theme_previews), 20)
         self.assertTrue(self.page.runtime_status.text())
         self.assertTrue(self.page.runtime_status.text().strip() != "Not tested")
         self.assertGreaterEqual(len(self.page.findChildren(QPushButton)), 3)

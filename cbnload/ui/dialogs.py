@@ -16,7 +16,9 @@ from PySide6.QtWidgets import (
     QWidget,
 )
 
-from ..engines import probe_media, probe_url
+from ..engines import (
+    AUDIO_LANGUAGES, SUBTITLE_LANGUAGES, normalize_language, probe_media, probe_url,
+)
 from ..engines.ytdlp_engine import MediaOptions, playlist_entries, probe_playlist
 from ..i18n import apply_tree
 from ..models import (
@@ -159,13 +161,24 @@ class AddDownloadDialog(BaseDialog):
         folder_layout.addWidget(browse)
 
         self.subtitles_combo = QComboBox()
-        self.subtitles_combo.addItems(["Off", "English", "Persian"])
-        self.subtitles_combo.setCurrentText(settings.settings.subtitles)
+        for caption, code in SUBTITLE_LANGUAGES:
+            self.subtitles_combo.addItem(caption, code)
+        current = normalize_language(settings.settings.subtitles, "off")
+        self.subtitles_combo.setCurrentIndex(max(0, self.subtitles_combo.findData(current)))
+
+        self.audio_combo = QComboBox()
+        for caption, code in AUDIO_LANGUAGES:
+            self.audio_combo.addItem(caption, code)
+        self.audio_combo.setCurrentIndex(max(0, self.audio_combo.findData(
+            (settings.settings.audio_language or "original").lower())))
+        self.audio_combo.setToolTip(
+            "Original keeps the recording language; other choices fetch that dub.")
 
         grid.addWidget(_field(self, "Queue", self.queue_combo), 0, 0)
         grid.addWidget(_field(self, "Max quality", self.quality_combo), 0, 1)
         grid.addWidget(_field(self, "Save to", folder_row), 1, 0, 1, 2)
         grid.addWidget(_field(self, "Subtitles", self.subtitles_combo), 2, 0)
+        grid.addWidget(_field(self, "Audio language", self.audio_combo), 2, 1)
         self.root.addLayout(grid)
 
         self.save_desc = QCheckBox("Save video description (.txt)")
@@ -398,7 +411,8 @@ class AddDownloadDialog(BaseDialog):
             payload = {
                 "url": url, "title": url, "kind": kind, "queue_id": queue_id,
                 "folder": target, "quality": quality, "audio_only": audio_only,
-                "subtitles": self.subtitles_combo.currentText(),
+                "subtitles": self.subtitles_combo.currentData() or "off",
+                "audio_language": self.audio_combo.currentData() or "original",
                 "save_description": self.save_desc.isChecked(),
                 "save_metadata": self.save_meta.isChecked(),
             }
@@ -416,7 +430,8 @@ class AddDownloadDialog(BaseDialog):
         task = Task(
             url=url, title=url, kind=kind, queue_id=queue_id, folder=target,
             quality=int(quality), audio_only=audio_only,
-            subtitles=self.subtitles_combo.currentText(),
+            subtitles=self.subtitles_combo.currentData() or "off",
+            audio_language=self.audio_combo.currentData() or "original",
             save_description=self.save_desc.isChecked(),
             save_metadata=self.save_meta.isChecked(),
             immediate=(self.action == "now"),
@@ -612,6 +627,8 @@ class PlaylistDialog(BaseDialog):
                 quality=settings.default_quality,
                 save_description=settings.save_description,
                 save_metadata=settings.save_metadata,
+                subtitles=normalize_language(settings.subtitles, "off"),
+                audio_language=settings.audio_language or "original",
                 playlist=label, index=entry["index"],
                 uploader=entry.get("uploader", ""), duration=entry.get("duration", 0),
                 thumbnail=entry.get("thumbnail", ""),

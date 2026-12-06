@@ -140,8 +140,8 @@ TR: Dict[str, str] = {
     "One-off, daily and weekday runs that survive a hidden window.":
         "اجرای یک‌باره، روزانه و روزهای کاری که با پنجره‌ی مخفی هم می‌مانند.",
     "Themes": "تم‌ها",
-    "Ten palettes applied live, saved automatically.":
-        "ده پالت زنده اعمال و خودکار ذخیره می‌شوند.",
+    "Twenty palettes applied live, saved automatically.":
+        "بیست پالت زنده اعمال و خودکار ذخیره می‌شوند.",
     "Integrity": "صحت فایل",
     "ffprobe container checks and optional full decode.":
         "بررسی کانتینر با ffprobe و رمزگشایی کامل اختیاری.",
@@ -155,6 +155,47 @@ TR: Dict[str, str] = {
     "Language": "زبان",
     "The whole interface flips the moment you pick it.":
         "کل رابط همان لحظه‌ای که انتخاب کنی عوض می‌شود.",
+    "Font": "قلم",
+    "Applies everywhere at once. JetBrains Mono is the default; Persian faces are listed too.":
+        "به‌یک‌باره همه‌جا اعمال می‌شود. پیش‌فرض JetBrains Mono است و قلم‌های فارسی هم در فهرست هستند.",
+    "Background": "پس‌زمینه",
+    "Pick the animation behind your pages — or turn it off for speed.":
+        "انیمیشن پشت صفحه‌ها را انتخاب کن — یا برای سرعت خاموشش کن.",
+    "Aurora (soft colour fields)": "شفق (لکه‌های رنگ نرم)",
+    "Waves (drifting bands)": "موج (نوارهای شناور)",
+    "Grid (moving lattice)": "شبکه (توری متحرک)",
+    "Orbits (rotating rings)": "مدار (حلقه‌های گردان)",
+    "Off (flat background)": "خاموش (پس‌زمینه‌ی ساده)",
+    "Click animations": "انیمیشن کلیک",
+    "Buttons dip while pressed. Turn off for a plain, instant feel.":
+        "دکمه‌ها هنگام فشردن کم‌رنگ می‌شوند. برای حس ساده و بی‌درنگ خاموشش کن.",
+    "Audio track": "ترک صدا",
+    "Original keeps the language the video was recorded in; picking another one downloads that dub when the site offers it.":
+        "«اصلی» زبان ضبط ویدیو را نگه می‌دارد؛ انتخاب زبان دیگر، در صورت وجود دوبله، همان را دانلود می‌کند.",
+    "Audio language": "زبان صدا",
+    "“Original” downloads the captions in the video's own language.":
+        "«اصلی» زیرنویس را به زبان خود ویدیو دانلود می‌کند.",
+    "Original audio language": "زبان اصلی ویدیو",
+    "Arabic": "عربی",
+    "Turkish": "ترکی",
+    "Spanish": "اسپانیایی",
+    "French": "فرانسوی",
+    "German": "آلمانی",
+    "Italian": "ایتالیایی",
+    "Portuguese": "پرتغالی",
+    "Russian": "روسی",
+    "Chinese": "چینی",
+    "Japanese": "ژاپنی",
+    "Korean": "کره‌ای",
+    "Hindi": "هندی",
+    "Dutch": "هلندی",
+    "Ukrainian": "اوکراینی",
+    "All available": "همه‌ی زبان‌های موجود",
+    "System proxy (VPN / Windows)": "پروکسی سیستم (وی‌پی‌ان / ویندوز)",
+    "“System proxy” reuses the address Windows, Telegram or your VPN client already reference — nothing to retype.":
+        "«پروکسی سیستم» همان نشانی‌ای را به کار می‌برد که ویندوز، تلگرام یا کلاینت وی‌پی‌ان تنظیم کرده‌اند — نیازی به تایپ دوباره نیست.",
+    "HTTP, SOCKS5, or whatever the system already uses.":
+        "HTTP، SOCKS5، یا همان چیزی که سیستم از قبل استفاده می‌کند.",
     "Where files land and how media is chosen.":
         "فایل‌ها کجا بروند و رسانه چطور انتخاب شود.",
     "Download folder": "پوشه‌ی دانلود",

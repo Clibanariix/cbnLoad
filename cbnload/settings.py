@@ -14,7 +14,7 @@ from .paths import SETTINGS_FILE, default_download_dir
 @dataclass
 class ProxyConfig:
     enabled: bool = False
-    kind: str = "http"          # http | socks5
+    kind: str = "http"          # http | socks5 | system
     host: str = "127.0.0.1"
     port: int = 8080
     username: str = ""
@@ -29,6 +29,10 @@ class ProxyConfig:
             auth += "@"
         scheme = "socks5h" if self.kind == "socks5" else "http"
         return f"{scheme}://{auth}{self.host}:{self.port}"
+
+    @property
+    def uses_system(self) -> bool:
+        return self.kind == "system"
 
 
 @dataclass
@@ -56,7 +60,11 @@ class Settings:
     save_metadata: bool = False
     default_quality: int = 1080
     audio_only: bool = False
-    subtitles: str = "Off"             # Off | English | Persian
+    subtitles: str = "off"             # see engines.SUBTITLE_LANGUAGES
+    audio_language: str = "original"   # original | off | <language code>
+    font_family: str = "JetBrains Mono"
+    bg_animation: str = "aurora"       # aurora | waves | grid | orbits | off
+    ui_animations: bool = True         # click / press feedback
     filename_template: str = "quality"  # plain | quality | uploader
     merge_container: str = "auto"      # auto | mp4 | mkv
     playlist_folder: bool = True
@@ -131,7 +139,12 @@ class Settings:
         return inst
 
     def proxy_list(self) -> Dict[str, str] | None:
-        if not self.proxy.enabled or not self.proxy.host:
+        if not self.proxy.enabled:
+            return None
+        if self.proxy.uses_system:
+            from .netutil import system_proxy
+            return system_proxy()[0]
+        if not self.proxy.host:
             return None
         url = self.proxy.url()
         return {"http": url, "https": url}

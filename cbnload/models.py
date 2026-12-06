@@ -78,7 +78,8 @@ class Task:
     filename: str = ""
     quality: int = 1080
     audio_only: bool = False
-    subtitles: str = "Off"
+    subtitles: str = "off"
+    audio_language: str = "original"
     save_description: bool = False
     save_metadata: bool = False
     immediate: bool = False

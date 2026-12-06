@@ -707,7 +707,7 @@ class AboutPage(BasePage):
             ("video", "Media engine", "yt-dlp with format selection, playlists and subtitles."),
             ("queue", "Queues", "Concurrency, priority, pause/resume, persisted across restarts."),
             ("clock", "Scheduler", "One-off, daily and weekday runs that survive a hidden window."),
-            ("palette", "Themes", "Ten palettes applied live, saved automatically."),
+            ("palette", "Themes", "Twenty palettes applied live, saved automatically."),
             ("shield", "Integrity", "ffprobe container checks and optional full decode."),
         ]
         grid = QHBoxLayout()
