@@ -72,6 +72,8 @@ class BasePage(QWidget):
 
 # -------------------------------------------------------------------- home
 class HomePage(BasePage):
+    sound_changed = Signal(bool)
+
     FILTERS = [("All", "all"), ("Active", "active"), ("Queued", "queued"),
                ("Paused", "paused"), ("Completed", "done"), ("Failed", "failed")]
     KINDS = [("All types", "all"), ("Video", "video"), ("Audio", "audio"),
@@ -108,10 +110,20 @@ class HomePage(BasePage):
         self.new_btn.setIcon(icon("plus", theme.accent_text, 16))
         self.new_btn.setIconSize(QSize(15, 15))
         self.new_btn.setCursor(Qt.PointingHandCursor)
+        self.stop_btn = QPushButton("Stop all")
+        self.stop_btn.setProperty("variant", "ghost")
+        self.stop_btn.setIcon(icon("pause", theme.muted, 16))
+        self.stop_btn.setIconSize(QSize(14, 14))
+        self.stop_btn.setCursor(Qt.PointingHandCursor)
+        self.stop_btn.clicked.connect(self._toggle_stop)
+        self.sound_btn = IconAction("volume", "Download sound on", theme)
+        self.sound_btn.clicked.connect(self._toggle_sound)
         self.clear_btn = QPushButton("Clear finished")
         self.clear_btn.setProperty("variant", "ghost")
         self.clear_btn.setCursor(Qt.PointingHandCursor)
         self.clear_btn.clicked.connect(self._clear_finished)
+        head_row.addWidget(self.sound_btn, 0, Qt.AlignTop)
+        head_row.addWidget(self.stop_btn, 0, Qt.AlignTop)
         head_row.addWidget(self.clear_btn, 0, Qt.AlignTop)
         head_row.addWidget(self.new_btn, 0, Qt.AlignTop)
 
@@ -186,12 +198,54 @@ class HomePage(BasePage):
         self.empty.hide()
 
         manager.task_added.connect(lambda *_: self._schedule())
+        manager.state_changed.connect(self._sync_stop)
         manager.task_updated.connect(self._on_task_updated)
         manager.task_removed.connect(lambda *_: self._schedule())
         manager.state_changed.connect(self._schedule)
         manager.overall_speed.connect(self._on_speed)
 
+        self._sync_stop()
+        self.sync_sound()
         self.rebuild()
+
+    # ------------------------------------------------------------ stop/sound
+    def refresh_theme(self, theme: Theme) -> None:
+        super().refresh_theme(theme)
+        if hasattr(self, "stop_btn"):
+            self._sync_stop()
+            self.sound_btn.refresh(theme)
+
+    def _toggle_stop(self) -> None:
+        """One button: stop every download, press again to continue them."""
+        if self.manager.is_paused():
+            self.manager.resume_all()
+        else:
+            self.manager.pause_all()
+        self._sync_stop()
+
+    def _sync_stop(self) -> None:
+        paused = self.manager.is_paused()
+        self.stop_btn.setText(tr("Continue all") if paused else tr("Stop all"))
+        self.stop_btn.setIcon(icon("play" if paused else "pause", self.theme.muted, 16))
+        self.stop_btn.setToolTip(
+            tr("Continue the downloads stopped by this button") if paused
+            else tr("Stop every download; press again to continue")
+        )
+
+    def _toggle_sound(self) -> None:
+        settings = self.settings_store.settings
+        settings.play_sound = not bool(settings.play_sound)
+        self.settings_store.save()
+        self.sync_sound()
+        self.sound_changed.emit(bool(settings.play_sound))
+
+    def sync_sound(self) -> None:
+        on = bool(getattr(self.settings_store.settings, "play_sound", True))
+        self.sound_btn.set_icon_name("volume" if on else "volume-off")
+        self.sound_btn.setToolTip(
+            tr("Download sound on — click to mute") if on
+            else tr("Download sound off — click to turn it back on")
+        )
 
     # ------------------------------------------------------------- filters
     def _layout_stats(self, columns: int) -> None:

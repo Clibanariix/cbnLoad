@@ -39,6 +39,18 @@ TR: Dict[str, str] = {
     "total": "کل",
     "Pause all": "توقف همه",
     "Resume all": "ادامه‌ی همه",
+    "Stop all": "توقف همه",
+    "Continue all": "ادامه‌ی همه",
+    "Stop every download; press again to continue":
+        "همه‌ی دانلودها را متوقف کن؛ دوباره بزن تا ادامه پیدا کند",
+    "Continue the downloads stopped by this button":
+        "دانلودهایی را که این دکمه متوقف کرد ادامه بده",
+    "Download sound on": "صدای دانلود روشن",
+    "Download sound off": "صدای دانلود خاموش",
+    "Download sound on — click to mute":
+        "صدای دانلود روشن است — برای خاموش کردن بزن",
+    "Download sound off — click to turn it back on":
+        "صدای دانلود خاموش است — برای روشن کردن بزن",
     "Show window": "نمایش پنجره",
     "Quit": "خروج",
     "Still running in the tray — queues and schedules keep going.":

@@ -9,6 +9,7 @@ Writes:
     cbnload/assets/logo_busy.png   (progress-ring state)
     cbnload/assets/logo.ico        (multi-size Windows icon)
     cbnload/assets/complete.wav    (short two-note chime)
+    cbnload/assets/all_done.wav    (longer three-note “everything is done” chime)
 
 The mark itself lives in ``tools/make_logo.py`` — edit it there.
 """
@@ -59,7 +60,35 @@ def build_chime() -> None:
     print("chime written · cbnload/assets/complete.wav")
 
 
+def build_done_chime() -> None:
+    """Three rising notes with a long tail — clearly not the single-file chime."""
+    rate = 22050
+    duration = 1.35
+    frames = int(rate * duration)
+    samples = []
+    for index in range(frames):
+        t = index / rate
+        value = 0.0
+        for start, freq, gain in ((0.0, 784.0, 0.42), (0.18, 1046.5, 0.40),
+                                  (0.38, 1568.0, 0.42)):
+            if t >= start:
+                local = t - start
+                envelope = math.exp(-local * 3.6) * min(1.0, local * 80)
+                value += gain * envelope * math.sin(2 * math.pi * freq * local)
+                # A soft octave above gives it a bell-like body.
+                value += 0.16 * gain * envelope * math.sin(4 * math.pi * freq * local)
+        samples.append(int(max(-1.0, min(1.0, value)) * 30000))
+
+    with wave.open(str(ASSETS / "all_done.wav"), "wb") as handle:
+        handle.setnchannels(1)
+        handle.setsampwidth(2)
+        handle.setframerate(rate)
+        handle.writeframes(b"".join(struct.pack("<h", s) for s in samples))
+    print("done chime written · cbnload/assets/all_done.wav")
+
+
 if __name__ == "__main__":
     ASSETS.mkdir(parents=True, exist_ok=True)
     build_logo()
     build_chime()
+    build_done_chime()

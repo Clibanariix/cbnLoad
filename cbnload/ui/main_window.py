@@ -194,6 +194,8 @@ class MainWindow(QMainWindow):
         self.settings_page.font_selected.connect(self.set_font)
         self.settings_page.background_selected.connect(self.set_background)
         self.settings_page.animations_toggled.connect(self.set_animations)
+        self.settings_page.sound_toggled.connect(self.home.sync_sound)
+        self.home.sound_changed.connect(self.settings_page.sound_switch.setChecked)
         self.manager.notified.connect(self._notify)
         self.manager.overall_speed.connect(self.sidebar.set_speed)
         self.manager.schedules_changed.connect(self._sync_scheduler)

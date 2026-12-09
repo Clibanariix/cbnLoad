@@ -40,6 +40,8 @@ _SVG = {
     "bolt": '<path d="M13.5 3 5.5 13.5H11l-1 7.5 8.5-11H13z"/>',
     "server": '<rect x="3.5" y="4.5" width="17" height="6" rx="2"/><rect x="3.5" y="13.5" width="17" height="6" rx="2"/><circle cx="7.5" cy="7.5" r=".8" fill="currentColor"/><circle cx="7.5" cy="16.5" r=".8" fill="currentColor"/>',
     "list": '<path d="M9 6.5h11M9 12h11M9 17.5h11"/><circle cx="4.8" cy="6.5" r="1.1" fill="currentColor"/><circle cx="4.8" cy="12" r="1.1" fill="currentColor"/><circle cx="4.8" cy="17.5" r="1.1" fill="currentColor"/>',
+    "volume": '<path d="M4 9.5h3.5L12.5 5v14L7.5 14.5H4z"/><path d="M16 9a4.2 4.2 0 0 1 0 6"/><path d="M18.5 6.5a8 8 0 0 1 0 11"/>',
+    "volume-off": '<path d="M4 9.5h3.5L12.5 5v14L7.5 14.5H4z"/><path d="m16.5 9.5 5 5"/><path d="m21.5 9.5-5 5"/>',
 }
 
 

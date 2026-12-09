@@ -38,3 +38,11 @@ def play_completion(enabled: bool = True, custom: str = "") -> None:
         return
     path = custom or asset("complete.wav")
     threading.Thread(target=_play, args=(path,), daemon=True, name="chime").start()
+
+
+def play_all_done(enabled: bool = True) -> None:
+    """A longer, different chime for “nothing is left in the queue”."""
+    if not enabled:
+        return
+    path = asset("all_done.wav")
+    threading.Thread(target=_play, args=(path,), daemon=True, name="chime-all").start()

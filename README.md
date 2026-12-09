@@ -1,4 +1,4 @@
-# cbnLoad 4.1
+# cbnLoad 4.2
 
 A media downloader for Windows. It downloads any file over several connections,
 and it uses yt-dlp for videos and audio. It has real queues, a scheduler that
@@ -13,7 +13,7 @@ Go to the [Releases page](https://github.com/Clibanariix/cbnLoad/releases/latest
 and take this file:
 
 ```
-cbnLoad-Setup-4.1.1.exe
+cbnLoad-Setup-4.2.0.exe
 ```
 
 It is one file, about 87 MB. You do not need a Python install and you do not
@@ -21,7 +21,7 @@ need admin rights.
 
 ## Install
 
-1. Double-click `cbnLoad-Setup-4.1.1.exe`.
+1. Double-click `cbnLoad-Setup-4.2.0.exe`.
 2. Choose the folder. The default is `%LOCALAPPDATA%\Programs\cbnLoad`.
 3. Press **Install**.
 
@@ -31,7 +31,7 @@ list or run `uninstall.exe` in the install folder.
 You can also install without the window. This is useful for a script or a test:
 
 ```
-cbnLoad-Setup-4.1.1.exe --silent --dir "D:\Apps\cbnLoad"
+cbnLoad-Setup-4.2.0.exe --silent --dir "D:\Apps\cbnLoad"
 "D:\Apps\cbnLoad\uninstall.exe" /S
 ```
 
@@ -67,6 +67,12 @@ the app does not jump to the best stream. Set **closest quality** to land on
 **Queues.** Make any number of named queues. Each queue has its own limit and
 priority. A global limit sits on top of them. Everything is saved, so a restart
 does not lose the list.
+
+**One-tap control.** A **Stop all** button on the Downloads page stops every
+download at once; press it again (**Continue all**) and the files carry on
+from the part already on disk. A speaker button next to it mutes or unmutes
+the finish sound. The app plays a short chime for each finished file, and a
+longer, different chime when the whole queue is done.
 
 **Scheduler.** Run once, every day, or on chosen weekdays. It fires from a
 background thread, so it works with the window hidden.
@@ -106,7 +112,7 @@ and `PATH`. If it is not found, set the folder in **Settings → Tools**.
 
 ```
 python tools/build_app.py          # dist/v4/app/cbnLoad/   the app folder
-python tools/build_installer.py    # dist/v4/cbnLoad-Setup-4.1.1.exe
+python tools/build_installer.py    # dist/v4/cbnLoad-Setup-4.2.0.exe
 python tools/render_installer.py   # build/preview/*.png    offline preview
 ```
 
@@ -145,7 +151,7 @@ tools/                build scripts, logo script, offline preview
 ## Tests
 
 ```
-python -m unittest discover -s tests -v     # 63 tests
+python -m unittest discover -s tests -v     # 66 tests
 ```
 
 The suite starts local HTTP servers. It proves that a multi-part file arrives
@@ -189,14 +195,14 @@ yt-dlp and passes ffprobe.
 بروید و این فایل را بردارید:
 
 ```
-cbnLoad-Setup-4.1.1.exe
+cbnLoad-Setup-4.2.0.exe
 ```
 
 یک فایل است، حدود ۸۷ مگابایت. نه پایتون لازم دارید و نه دسترسی ادمین.
 
 ## نصب
 
-۱. روی `cbnLoad-Setup-4.1.1.exe` دو بار کلیک کنید.
+۱. روی `cbnLoad-Setup-4.2.0.exe` دو بار کلیک کنید.
 ۲. مسیر نصب را انتخاب کنید. مسیر پیش‌فرض
 `%LOCALAPPDATA%\Programs\cbnLoad` است.
 ۳. دکمهٔ **نصب** را بزنید.
@@ -207,7 +213,7 @@ cbnLoad-Setup-4.1.1.exe
 نصب بدون پنجره هم ممکن است. این برای اسکریپت و تست خوب است:
 
 ```
-cbnLoad-Setup-4.1.1.exe --silent --dir "D:\Apps\cbnLoad"
+cbnLoad-Setup-4.2.0.exe --silent --dir "D:\Apps\cbnLoad"
 "D:\Apps\cbnLoad\uninstall.exe" /S
 ```
 
@@ -240,6 +246,12 @@ cbnLoad-Setup-4.1.1.exe --silent --dir "D:\Apps\cbnLoad"
 **صف‌ها.** هر تعداد صف با نام دلخواه بسازید. هر صف سقف و اولویت خودش را دارد
 و یک سقف کلی روی همهٔ آن‌هاست. همه چیز ذخیره می‌شود، پس با بستن برنامه از
 دست نمی‌رود.
+
+**کنترل یک‌ضربه‌ای.** دکمهٔ **توقف همه** در صفحهٔ دانلودها همهٔ دانلودها را
+یک‌جا متوقف می‌کند؛ دوباره که بزنید (**ادامه‌ی همه**) فایل‌ها از همان بخشی که
+روی دیسک است ادامه می‌دهند. دکمهٔ بلندگو کنارش صدای پایان دانلود را خاموش یا
+روشن می‌کند. برنامه برای هر فایل تمام‌شده یک صدای کوتاه، و برای تمام‌شدن کل
+صف یک صدای بلندتر و متفاوت پخش می‌کند.
 
 **زمان‌بند.** یک بار، هر روز، یا در روزهای انتخابی هفته. در پس‌زمینه کار
 می‌کند، پس با پنجرهٔ بسته هم اجرا می‌شود.
@@ -277,7 +289,7 @@ python run.py
 
 ```
 python tools/build_app.py          # پوشهٔ برنامه در dist/v4/app/cbnLoad/
-python tools/build_installer.py    # فایل dist/v4/cbnLoad-Setup-4.1.1.exe
+python tools/build_installer.py    # فایل dist/v4/cbnLoad-Setup-4.2.0.exe
 python tools/render_installer.py   # پیش‌نمایش بی‌صفحه در build/preview/
 ```
 
@@ -294,7 +306,7 @@ python tools/render_installer.py   # پیش‌نمایش بی‌صفحه در bu
 ## تست
 
 ```
-python -m unittest discover -s tests -v     # ۶۳ تست
+python -m unittest discover -s tests -v     # ۶۶ تست
 ```
 
 تست‌ها سرور HTTP محلی بالا می‌آورند. ثابت می‌کنند فایل چندبخشی بایت‌به‌بایت

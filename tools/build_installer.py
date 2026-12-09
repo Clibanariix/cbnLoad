@@ -71,7 +71,7 @@ def build_payload(app_folder: pathlib.Path, uninstaller: pathlib.Path) -> pathli
 def build_setup(payload: pathlib.Path) -> pathlib.Path:
     assets = WORK / "assets"
     assets.mkdir(parents=True, exist_ok=True)
-    for name in ("logo.png", "logo.ico", "complete.wav"):
+    for name in ("logo.png", "logo.ico", "complete.wav", "all_done.wav"):
         source = ROOT / "cbnload" / "assets" / name
         if source.exists():
             shutil.copy2(source, assets / name)

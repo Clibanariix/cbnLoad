@@ -20,12 +20,12 @@ from .engines import (
 )
 from .logger import log
 from .models import (
-    CANCELLED, DONE, FAILED, PAUSED, QUEUED, RUNNING, SCHEDULED, Task,
-    default_folders, human_size, safe_name,
+    ANALYZING, CANCELLED, DONE, FAILED, PAUSED, QUEUED, RUNNING, SCHEDULED,
+    Task, default_folders, human_size, safe_name,
 )
 from .netutil import RateLimiter
 from .settings import SettingsStore
-from .sound import play_completion
+from .sound import play_all_done, play_completion
 from .store import StateStore
 from .tools import ffmpeg_path, ffprobe_path, resolved_dir, verify_media, verify_plain_file
 
@@ -197,23 +197,34 @@ class DownloadManager(QObject):
         return removed
 
     def pause_all(self) -> None:
+        """Stop every download; the coordinator stops handing out new work."""
         self._paused = True
         for task in self.store.tasks:
-            if task.status == RUNNING:
+            if task.status in (RUNNING, ANALYZING):
                 self.pause_task(task.id)
+        self.store.save(force=True)
         self.state_changed.emit()
 
     def resume_all(self) -> None:
+        """Continue what “Stop all” paused — cancelled tasks stay cancelled."""
         self._paused = False
         for task in self.store.tasks:
-            if task.status in (PAUSED, CANCELLED):
+            if task.status == PAUSED:
                 task.status = QUEUED
+                task.error = ""
                 self._emit_task(task)
         self.store.save(force=True)
         self.state_changed.emit()
 
     def is_paused(self) -> bool:
         return self._paused
+
+    def has_pending(self) -> bool:
+        """True while any task still waits for, or runs in, the engine."""
+        return any(
+            task.status in (RUNNING, ANALYZING, QUEUED, SCHEDULED)
+            for task in self.store.tasks
+        )
 
     # ----------------------------------------------------------- coordinator
     def _coordinate(self) -> None:
@@ -329,7 +340,12 @@ class DownloadManager(QObject):
             )
             if settings.notifications:
                 self.notified.emit("Download complete", task.display_title)
-            play_completion(bool(getattr(settings, "play_sound", True)))
+            # One chime per file; a different one when the queue runs dry.
+            if bool(getattr(settings, "play_sound", True)):
+                if self.has_pending() or self._paused:
+                    play_completion(True)
+                else:
+                    play_all_done(True)
         except QualityChoiceRequired as choice:
             # The site has no stream at the requested height and the user chose
             # “ask first”: park the task and let the UI list the heights.

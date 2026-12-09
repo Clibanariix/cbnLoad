@@ -84,6 +84,7 @@ class SettingsPage(BasePage):
     font_selected = Signal(str)
     background_selected = Signal(str)
     animations_toggled = Signal(bool)
+    sound_toggled = Signal(bool)
     proxy_tested = Signal(bool, str)
 
     def __init__(self, manager: DownloadManager, theme: Theme, parent=None) -> None:
@@ -777,8 +778,11 @@ class SettingsPage(BasePage):
         self._toggle(card, "Close to tray", "close_to_tray",
                      "Keep queues and schedules running after the window closes.")
         self._toggle(card, "Desktop notifications", "notifications")
-        self._toggle(card, "Play a sound when a download finishes", "play_sound",
-                     "A short chime plays as soon as a file lands on disk.")
+        self.sound_switch = self._toggle(
+            card, "Play a sound when a download finishes", "play_sound",
+            "One chime per file; a different chime plays when the whole queue "
+            "is done. The speaker button on the Downloads page does the same.",
+            on_change=self.sound_toggled.emit)
         self._spin(card, "History entries to keep", "history_limit", 50, 5000)
 
     # ----------------------------------------------------------------- tools
