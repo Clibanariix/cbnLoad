@@ -2,6 +2,6 @@
 
 APP_NAME = "cbnLoad"
 APP_ID = "cbnLoad.DownloadManager"
-VERSION = "4.0.0"
+VERSION = "4.1.0"
 ORG = "cbnLoad"
 __version__ = VERSION

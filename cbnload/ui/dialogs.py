@@ -17,7 +17,12 @@ from PySide6.QtWidgets import (
 )
 
 from ..engines import (
-    AUDIO_LANGUAGES, SUBTITLE_LANGUAGES, normalize_language, probe_media, probe_url,
+    AUDIO_LANGUAGES, SUBTITLE_LANGUAGES, audio_only_site, normalize_language,
+    probe_media, probe_url,
+)
+from ..engines.spotify import (
+    SpotifyError, collection as spotify_collection, first_match as spotify_match,
+    is_spotify, playlist_entries as spotify_rows, query_for, search_url,
 )
 from ..engines.ytdlp_engine import MediaOptions, playlist_entries, probe_playlist
 from ..i18n import apply_tree
@@ -146,6 +151,11 @@ class AddDownloadDialog(BaseDialog):
         self._probe_thread: Optional[threading.Thread] = None
         self._playlist: List[Dict[str, Any]] = []
         self._playlist_dialog: Optional[PlaylistDialog] = None
+        # Spotify links are read here first; the answer is reused on accept so
+        # one click on “Preview” does not turn into two page reads.
+        self._spotify_data: Optional[Dict[str, Any]] = None
+        self._spotify_url = ""
+        self._spotify_resolved: Dict[str, Any] = {}
         self.created: List[Task] = []
         self.schedule: Optional[Schedule] = None
 
@@ -367,6 +377,10 @@ class AddDownloadDialog(BaseDialog):
         settings = self.settings_store.settings
         media = MediaOptions.from_settings(settings)
 
+        if is_spotify(url):
+            self._fetch_spotify(url, settings)
+            return
+
         def worker() -> None:
             try:
                 probe = probe_url(url, settings.proxy_list(), timeout=20)
@@ -438,6 +452,131 @@ class AddDownloadDialog(BaseDialog):
     def _preview_done(self) -> None:
         self.preview_btn.setEnabled(True)
 
+    # -------------------------------------------------------------- spotify
+    def _fetch_spotify(self, url: str, settings) -> None:
+        """Read a Spotify link: name, songs and a real match for a single one."""
+        limit = max(1, int(getattr(settings, "max_playlist_items", 500) or 500))
+
+        def worker() -> None:
+            try:
+                data = spotify_collection(url, settings.proxy_list(), limit=limit)
+                tracks = data.get("tracks") or []
+                cover = data.get("cover") or next(
+                    (t.get("cover") for t in tracks if t.get("cover")), "")
+                if cover:
+                    self._load_thumbnail(cover)
+                if len(tracks) == 1:
+                    found = spotify_match(tracks[0], settings.proxy_list())
+                    match = found or {}
+                    seconds = int(match.get("duration") or tracks[0].get("duration") or 0)
+                    bits = ["Spotify · audio", tracks[0].get("artists") or "",
+                            f"{seconds // 60}:{seconds % 60:02d}" if seconds else ""]
+                    title = match.get("title") or query_for(tracks[0])
+                    self._spotify_data, self._spotify_url = data, url
+                    self._spotify_resolved = match
+                    self.preview_ready.emit(title, " · ".join(b for b in bits if b))
+                else:
+                    total = sum(float(t.get("duration") or 0) for t in tracks)
+                    bits = ["Spotify · audio", f"{len(tracks)} songs",
+                            f"{int(total) // 60} min"]
+                    self._spotify_data, self._spotify_url = data, url
+                    self.preview_ready.emit(str(data.get("name") or "Spotify"),
+                                            " · ".join(bits))
+            except SpotifyError as exc:
+                self.preview_failed.emit(str(exc))
+            except Exception as exc:  # noqa: BLE001
+                self.preview_failed.emit(f"Could not read this Spotify link: {exc}")
+            finally:
+                self.preview_finished.emit()
+
+        threading.Thread(target=worker, daemon=True).start()
+
+    def _accept_spotify(self, url: str, queue_id: str, quality: int,
+                        folder_root: str) -> None:
+        """Queue one task per song. Spotify sound never leaves the DRM, so
+        each song is fetched from its YouTube match instead."""
+        settings = self.settings_store.settings
+        limit = max(1, int(getattr(settings, "max_playlist_items", 500) or 500))
+        data = self._spotify_data if self._spotify_url == url else None
+        if data is None:
+            try:
+                data = spotify_collection(url, settings.proxy_list(), limit=limit)
+            except SpotifyError as exc:
+                self._show_error(str(exc))
+                return
+            except Exception as exc:  # noqa: BLE001
+                self._show_error(f"Could not read this Spotify link: {exc}")
+                return
+        tracks = data.get("tracks") or []
+        if not tracks:
+            self._show_error("This Spotify link holds no songs.")
+            return
+        multi = len(tracks) > 1
+        label = ""
+        if multi:
+            label = safe_name(data.get("name") or "Spotify", "Spotify")
+            base = os.path.join(str(settings.ensure_download_dir()), "Playlists")
+            if getattr(settings, "playlist_folder", True):
+                folder = os.path.join(base, label)
+            else:
+                folder, label = base, ""
+        else:
+            folder = os.path.join(folder_root, "Audio")
+
+        def task_url(track: Dict[str, Any]) -> str:
+            if not multi:
+                found = (self._spotify_resolved.get("url")
+                         if self._spotify_url == url else "")
+                if found:
+                    return str(found)
+            return search_url(track)
+
+        if self.action == "schedule":
+            if multi:
+                self._show_error(
+                    "A schedule takes one file. Add this Spotify playlist now, "
+                    "or schedule a single track.")
+                return
+            when = self.when_edit.dateTime().toPython()
+            if when <= datetime.now():
+                self._show_error("Pick a time in the future.")
+                return
+            track = tracks[0]
+            payload = {
+                "url": task_url(track), "title": query_for(track), "kind": "audio",
+                "queue_id": queue_id, "folder": folder, "quality": int(quality),
+                "audio_only": True, "subtitles": "off",
+                "audio_language": "original",
+                "save_description": self.save_desc.isChecked(),
+                "save_metadata": self.save_meta.isChecked(),
+            }
+            self.schedule = Schedule(
+                name=safe_name("Spotify", "Spotify")[:60],
+                at=when.isoformat(timespec="minutes"), queue_id=queue_id,
+                task=payload, repeat=self.repeat_combo.currentData() or "once",
+                next_run=when.timestamp(),
+            )
+            self.accept()
+            return
+
+        for index, track in enumerate(tracks, start=1):
+            self.created.append(Task(
+                url=task_url(track),
+                title=query_for(track) or f"Track {index}",
+                kind="audio", queue_id=queue_id, folder=folder,
+                quality=int(quality), audio_only=True,
+                subtitles="off", audio_language="original",
+                save_description=self.save_desc.isChecked(),
+                save_metadata=self.save_meta.isChecked(),
+                immediate=(self.action == "now"),
+                filename="%(title)s.%(ext)s" if not multi else "",
+                playlist=label, index=index if multi else 0,
+                uploader=str(track.get("artists") or ""),
+                duration=float(track.get("duration") or 0),
+                thumbnail=str(track.get("cover") or ""),
+            ))
+        self.accept()
+
     # ------------------------------------------------------------ playlist
     def _open_playlist(self) -> None:
         dialog = PlaylistDialog(self.store, self.settings_store, self.theme,
@@ -449,7 +588,7 @@ class AddDownloadDialog(BaseDialog):
     # -------------------------------------------------------------- accept
     def _accept(self) -> None:
         url = self.url_edit.text().strip()
-        if not url or not url.lower().startswith(("http://", "https://")):
+        if not url or not url.lower().startswith(("http://", "https://", "spotify:")):
             self._show_error("Enter a valid http(s) link.")
             return
         queue_id = self.queue_combo.currentData() or "default"
@@ -457,7 +596,12 @@ class AddDownloadDialog(BaseDialog):
         quality = self.quality_combo.currentData() or self.settings_store.settings.default_quality
         folder_root = self.folder_edit.text().strip() or self.settings_store.settings.download_dir
         target = self._folder_for(mode, folder_root)
-        audio_only = mode == "audio"
+        # A music site has no video stream to choose from, so the audio route is
+        # the only one that lands on a file.
+        audio_only = mode == "audio" or audio_only_site(url)
+        if is_spotify(url):
+            self._accept_spotify(url, queue_id, int(quality), folder_root)
+            return
         if mode == "file" and self.action == "schedule":
             kind = "file"
         elif mode == "file":
@@ -590,14 +734,24 @@ class PlaylistDialog(BaseDialog):
         self.bar.show()
         settings = self.settings_store.settings
 
+        limit = max(1, int(getattr(settings, "max_playlist_items", 500) or 500))
+
         def worker() -> None:
             try:
+                if is_spotify(url):
+                    data = spotify_collection(url, settings.proxy_list(), limit=limit)
+                    self.entries_loaded.emit(spotify_rows(data),
+                                             str(data.get("name") or "Spotify"))
+                    return
                 info = probe_playlist(url, settings.proxy_list(), settings.ffmpeg_dir,
-                                      limit=max(1, int(getattr(settings, "max_playlist_items", 500) or 500)),
+                                      limit=limit,
                                       media=MediaOptions.from_settings(settings))
                 entries = playlist_entries(info)
                 if not entries:
                     raise RuntimeError("No downloadable videos were found in this collection.")
+                if audio_only_site(url):
+                    for row in entries:
+                        row["audio_only"] = True
                 self.entries_loaded.emit(entries, info.get("title") or "Playlist")
             except Exception as exc:  # noqa: BLE001
                 self.load_failed.emit(str(exc))
@@ -696,6 +850,7 @@ class PlaylistDialog(BaseDialog):
                 subtitles=normalize_language(settings.subtitles, "off"),
                 audio_language=settings.audio_language or "original",
                 playlist=label, index=entry["index"],
+                audio_only=bool(entry.get("audio_only")),
                 uploader=entry.get("uploader", ""), duration=entry.get("duration", 0),
                 thumbnail=entry.get("thumbnail", ""),
             ))

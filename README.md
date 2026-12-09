@@ -1,4 +1,4 @@
-# cbnLoad 4.0
+# cbnLoad 4.1
 
 A media downloader for Windows. It downloads any file over several connections,
 and it uses yt-dlp for videos and audio. It has real queues, a scheduler that
@@ -13,7 +13,7 @@ Go to the [Releases page](https://github.com/Clibanariix/cbnLoad/releases/latest
 and take this file:
 
 ```
-cbnLoad-Setup-4.0.0.exe
+cbnLoad-Setup-4.1.0.exe
 ```
 
 It is one file, about 87 MB. You do not need a Python install and you do not
@@ -21,7 +21,7 @@ need admin rights.
 
 ## Install
 
-1. Double-click `cbnLoad-Setup-4.0.0.exe`.
+1. Double-click `cbnLoad-Setup-4.1.0.exe`.
 2. Choose the folder. The default is `%LOCALAPPDATA%\Programs\cbnLoad`.
 3. Press **Install**.
 
@@ -31,7 +31,7 @@ list or run `uninstall.exe` in the install folder.
 You can also install without the window. This is useful for a script or a test:
 
 ```
-cbnLoad-Setup-4.0.0.exe --silent --dir "D:\Apps\cbnLoad"
+cbnLoad-Setup-4.1.0.exe --silent --dir "D:\Apps\cbnLoad"
 "D:\Apps\cbnLoad\uninstall.exe" /S
 ```
 
@@ -47,6 +47,17 @@ announced.
 audio only. Video and audio streams are merged to MP4 when the codecs fit,
 otherwise to MKV. Subtitles, playlists, descriptions and metadata files are
 options.
+
+**Spotify.** Paste a Spotify link and the app reads its song list: one track,
+an album, a playlist or an artist page. Spotify sound is sealed with DRM, so
+the app does not touch the stream. It takes the name, artists, length and cover
+of each song, finds the same song on YouTube, and downloads the audio from
+there. **New download** queues the whole link; **Pick from playlist** shows
+every song so you can pick the ones you want.
+
+**SoundCloud.** A track, an artist page or a set works directly through the
+media engine. A music link always takes the audio route, because these sites
+carry no video.
 
 **Quality you asked for.** If you ask for 480p and the site has 560p and 1080p,
 the app does not jump to the best stream. Set **closest quality** to land on
@@ -94,7 +105,7 @@ and `PATH`. If it is not found, set the folder in **Settings → Tools**.
 
 ```
 python tools/build_app.py          # dist/v4/app/cbnLoad/   the app folder
-python tools/build_installer.py    # dist/v4/cbnLoad-Setup-4.0.0.exe
+python tools/build_installer.py    # dist/v4/cbnLoad-Setup-4.1.0.exe
 python tools/render_installer.py   # build/preview/*.png    offline preview
 ```
 
@@ -145,7 +156,12 @@ yt-dlp and passes ffprobe.
 
 - No DRM removal. No bypass of a paid wall. The app uses your own browser
   session when you turn cookies on, and it shows the site's own error when a
-  link is not supported.
+  link is not supported. This is why a Spotify link downloads the YouTube match
+  and not the Spotify stream.
+- Spotify refuses the page that holds a playlist's songs from some networks
+  ("not available in your country"). Turn on the proxy in Settings → Network
+  when a playlist comes back empty. A single track still works, but its artist
+  name is then missing from the search.
 - Chrome, Edge and Brave seal their cookies with App-Bound Encryption. Outside
   readers cannot open them. Use a Firefox-family browser (Firefox, Zen,
   LibreWolf, Waterfox, Floorp) or a `cookies.txt` export.
@@ -172,14 +188,14 @@ yt-dlp and passes ffprobe.
 بروید و این فایل را بردارید:
 
 ```
-cbnLoad-Setup-4.0.0.exe
+cbnLoad-Setup-4.1.0.exe
 ```
 
 یک فایل است، حدود ۸۷ مگابایت. نه پایتون لازم دارید و نه دسترسی ادمین.
 
 ## نصب
 
-۱. روی `cbnLoad-Setup-4.0.0.exe` دو بار کلیک کنید.
+۱. روی `cbnLoad-Setup-4.1.0.exe` دو بار کلیک کنید.
 ۲. مسیر نصب را انتخاب کنید. مسیر پیش‌فرض
 `%LOCALAPPDATA%\Programs\cbnLoad` است.
 ۳. دکمهٔ **نصب** را بزنید.
@@ -190,7 +206,7 @@ cbnLoad-Setup-4.0.0.exe
 نصب بدون پنجره هم ممکن است. این برای اسکریپت و تست خوب است:
 
 ```
-cbnLoad-Setup-4.0.0.exe --silent --dir "D:\Apps\cbnLoad"
+cbnLoad-Setup-4.1.0.exe --silent --dir "D:\Apps\cbnLoad"
 "D:\Apps\cbnLoad\uninstall.exe" /S
 ```
 
@@ -200,6 +216,16 @@ cbnLoad-Setup-4.0.0.exe --silent --dir "D:\Apps\cbnLoad"
 جدول بخش‌ها را در فایل `<name>.cbnload.state` نگه می‌دارد. اگر برنامه بسته
 شود یا لینک قطع شود، بار بعد فقط بخش‌های جامانده را می‌گیرد. فایل نهایی
 زمانی ظاهر می‌شود که حجمش با حجمی که سرور گفته یکی باشد.
+
+**اسپاتیفای.** لینک اسپاتیفای را بچسبانید تا فهرست آهنگ‌هایش خوانده شود: یک
+آهنگ، یک آلبوم، یک پلی‌لیست یا صفحهٔ یک خواننده. صدای اسپاتیفای با DRM قفل
+است، پس برنامه به خود استریم دست نمی‌زند. نام، خواننده، مدت و کاور هر آهنگ را
+می‌خواند، همان آهنگ را در یوتیوب پیدا می‌کند و صدا را از آنجا می‌گیرد. دکمهٔ
+**دانلود جدید** کل لینک را به صف می‌گذارد و دکمهٔ **انتخاب از پلی‌لیست** همهٔ
+آهنگ‌ها را نشان می‌دهد تا خودتان انتخاب کنید.
+
+**ساندکلاد.** آهنگ، صفحهٔ خواننده و ست مستقیماً با موتور رسانه کار می‌کنند.
+لینک موسیقی همیشه مسیر صدا را می‌رود، چون این سایت‌ها ویدیو ندارند.
 
 **ویدیو و صدا.** موتور رسانه yt-dlp است. کیفیت را خودتان انتخاب می‌کنید یا
 فقط صدا می‌گیرید. ویدیو و صدا وقتی کدک‌ها جور باشند در MP4 و در غیر این صورت
@@ -249,7 +275,7 @@ python run.py
 
 ```
 python tools/build_app.py          # پوشهٔ برنامه در dist/v4/app/cbnLoad/
-python tools/build_installer.py    # فایل dist/v4/cbnLoad-Setup-4.0.0.exe
+python tools/build_installer.py    # فایل dist/v4/cbnLoad-Setup-4.1.0.exe
 python tools/render_installer.py   # پیش‌نمایش بی‌صفحه در build/preview/
 ```
 
@@ -277,7 +303,12 @@ python -m unittest discover -s tests -v     # ۵۰ تست
 
 - رمزگشایی DRM انجام نمی‌شود و از دیوار پرداخت رد نمی‌شود. وقتی کوکی را روشن
   کنید، برنامه از نشست مرورگر خودتان استفاده می‌کند؛ اگر لینکی پشتیبانی نشود،
-  خطای خود سایت را نشان می‌دهد.
+  خطای خود سایت را نشان می‌دهد. به همین دلیل لینک اسپاتیفای نسخهٔ یوتیوب را
+  می‌گیرد، نه استریم اسپاتیفای را.
+- اسپاتیفای صفحه‌ای که فهرست آهنگ‌های پلی‌لیست را دارد از بعضی شبکه‌ها نمی‌دهد
+  (پیام «در کشور شما موجود نیست»). اگر پلی‌لیست خالی برگشت، پراکسی را در
+  تنظیمات → شبکه روشن کنید. آهنگ تکی کار می‌کند، ولی نام خواننده در جست‌وجو
+  نمی‌آید.
 - کروم، اج و بریو کوکی‌هایشان را با App-Bound Encryption می‌بندند و هیچ
   برنامهٔ بیرونی نمی‌تواند آن‌ها را بخواند. از خانوادهٔ فایرفاکس (Firefox، Zen،
   LibreWolf، Waterfox، Floorp) یا فایل `cookies.txt` استفاده کنید.

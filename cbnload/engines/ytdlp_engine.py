@@ -239,6 +239,21 @@ _BROWSER_UA = ("Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 "
                "(KHTML, like Gecko) Chrome/124.0.0.0 Safari/537.36")
 
 
+#: Sites that only ever publish sound. Asking them for a video height finds
+#: nothing, so the download asks for the audio stream and converts it once.
+_AUDIO_ONLY_HOSTS = ("soundcloud.com", "soundcloud.app.goo.gl")
+
+
+def audio_only_site(url: str) -> bool:
+    """True for a music site whose links carry no video."""
+    try:
+        from urllib.parse import urlparse
+        host = (urlparse(url).hostname or "").lower()
+    except Exception:
+        return False
+    return any(host == h or host.endswith("." + h) for h in _AUDIO_ONLY_HOSTS)
+
+
 def _site_headers(url: str) -> Dict[str, str]:
     host = ""
     try:
