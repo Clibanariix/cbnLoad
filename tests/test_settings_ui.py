@@ -15,9 +15,10 @@ from PySide6.QtTest import QTest  # noqa: E402
 from PySide6.QtWidgets import QApplication, QPushButton  # noqa: E402
 
 from cbnload.engines.ytdlp_engine import MediaOptions, _base_opts  # noqa: E402
+from cbnload.i18n import set_language  # noqa: E402
 from cbnload.manager import DownloadManager  # noqa: E402
 from cbnload.netutil import test_proxy  # noqa: E402
-from cbnload.settings import SettingsStore  # noqa: E402
+from cbnload.settings import Settings, SettingsStore  # noqa: E402
 from cbnload.store import StateStore  # noqa: E402
 from cbnload.themes import apply_theme  # noqa: E402
 from cbnload.ui.settings_page import SettingsPage  # noqa: E402
@@ -46,6 +47,18 @@ class ToggleTests(unittest.TestCase):
         self.assertEqual(switch.knob, 0.0)
 
 
+class LanguageTests(unittest.TestCase):
+    def test_language_sets_layout_direction_immediately(self):
+        app = QApplication.instance() or QApplication([])
+        try:
+            self.assertEqual(set_language("en"), "en")
+            self.assertEqual(app.layoutDirection(), Qt.LeftToRight)
+            self.assertEqual(set_language("fa"), "fa")
+            self.assertEqual(app.layoutDirection(), Qt.RightToLeft)
+        finally:
+            set_language("fa")
+
+
 class ProxyTests(unittest.TestCase):
     def test_bad_proxies_never_raise(self):
         for proxies in (
@@ -68,6 +81,25 @@ class ProxyTests(unittest.TestCase):
             netutil._socks_available = original
         self.assertFalse(ok)
         self.assertIn("PySocks", message)
+
+
+class SettingsMigrationTests(unittest.TestCase):
+    def test_old_monospace_default_becomes_segoe(self):
+        """An untouched 2.3 profile moves to the normal UI face."""
+        migrated = Settings.from_dict({"font_family": "JetBrains Mono"})
+        self.assertEqual(migrated.font_family, "Segoe UI")
+        self.assertEqual(migrated.config_version, 4)
+
+    def test_deliberate_font_survives_migration(self):
+        kept = Settings.from_dict({"font_family": "Vazirmatn"})
+        self.assertEqual(kept.font_family, "Vazirmatn")
+        current = Settings.from_dict({"font_family": "JetBrains Mono", "config_version": 4})
+        self.assertEqual(current.font_family, "JetBrains Mono")
+
+    def test_quality_fallback_round_trips(self):
+        self.assertEqual(Settings().quality_fallback, "nearest")
+        asked = Settings.from_dict({"quality_fallback": "ask"})
+        self.assertEqual(asked.quality_fallback, "ask")
 
 
 class MediaOptionTests(unittest.TestCase):
@@ -131,12 +163,23 @@ class SettingsPageTests(unittest.TestCase):
 
     def test_theme_cards_switch_theme(self):
         preview = self.page.theme_previews[3]
+        expected = preview.theme_data.key  # the gallery order is curated, not fixed
         QTest.mouseClick(preview, Qt.LeftButton, Qt.NoModifier, QPoint(20, 20))
-        self.assertEqual(self.settings.settings.theme, "amoled")
+        self.assertEqual(self.settings.settings.theme, expected)
         self.assertEqual(self.app.property("theme_key"), "mocha")
 
+    def test_theme_gallery_hides_the_rest_until_asked(self):
+        self.assertEqual(len(self.page.theme_previews), 40)
+        self.assertEqual(sum(1 for p in self.page.theme_previews if p.isHidden()), 35)
+        QTest.mouseClick(self.page.theme_toggle, Qt.LeftButton)
+        _spin(30)
+        self.assertTrue(all(not p.isHidden() for p in self.page.theme_previews))
+        QTest.mouseClick(self.page.theme_toggle, Qt.LeftButton)
+        _spin(30)
+        self.assertEqual(sum(1 for p in self.page.theme_previews if p.isHidden()), 35)
+
     def test_media_controls_exist(self):
-        self.assertEqual(len(self.page.theme_previews), 20)
+        self.assertEqual(len(self.page.theme_previews), 40)
         self.assertTrue(self.page.runtime_status.text())
         self.assertTrue(self.page.runtime_status.text().strip() != "Not tested")
         self.assertGreaterEqual(len(self.page.findChildren(QPushButton)), 3)

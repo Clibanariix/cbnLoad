@@ -140,7 +140,74 @@ _BROWSER_KEYS = {
     "chromium": "chromium", "opera": "opera", "vivaldi": "vivaldi", "safari": "safari",
 }
 
-COOKIE_BROWSERS = ["Off", "Chrome", "Edge", "Firefox", "Brave", "Chromium", "Opera", "Vivaldi"]
+# Browsers yt-dlp reads itself live here; the Firefox-lookalikes (Zen, LibreWolf,
+# Waterfox, Floorp) share Firefox's cookie database and are read by
+# ``cbnload.cookies`` instead.
+COOKIE_BROWSERS = [
+    "Auto", "Off", "Chrome", "Edge", "Firefox", "Brave", "Chromium", "Opera",
+    "Vivaldi", "Zen", "LibreWolf", "Waterfox", "Floorp",
+]
+
+_COOKIE_LABELS = {
+    "Auto": "Auto-detect (recommended)",
+    "Off": "Off",
+    "LibreWolf": "LibreWolf",
+}
+
+
+def cookie_label(key: str) -> str:
+    return _COOKIE_LABELS.get(str(key or ""), str(key or ""))
+
+
+# curl_cffi / proxy / firewall failures all look like this in yt-dlp's output.
+_TRANSPORT_HINTS = (
+    "curl: (55)", "curl: (56)", "curl: (35)", "curl: (16)",
+    "failed sending data", "transporterror", "failed to perform",
+    "unable to download api page", "connection reset by peer",
+    "eof occurred in violation of protocol",
+)
+
+
+def _is_transport_error(exc: Exception) -> bool:
+    text = str(exc).lower()
+    return any(hint in text for hint in _TRANSPORT_HINTS)
+
+
+def _extract_info(opts: Dict[str, Any], url: str, download: bool = False, sink=None):
+    """Run yt-dlp, retrying once without impersonation if the transport broke.
+
+    curl_cffi's browser impersonation changes the TLS/HTTP2 fingerprint, and a
+    VPN, proxy or strict firewall can kill exactly that handshake — yt-dlp then
+    reports ``Unable to download API page: curl: (55) Failed sending data to
+    the peer``. Plain networking usually gets through, so the same request is
+    repeated once without impersonation instead of failing the download.
+    """
+    try:
+        with yt_dlp.YoutubeDL(opts) as ydl:
+            return ydl.extract_info(url, download=download)
+    except Exception as exc:  # noqa: BLE001
+        if "impersonate" not in opts or not _is_transport_error(exc):
+            raise
+        if sink:
+            try:
+                sink("The connection dropped — retrying without browser impersonation…")
+            except Exception:
+                pass
+        retry = dict(opts)
+        retry.pop("impersonate", None)
+        with yt_dlp.YoutubeDL(retry) as ydl:
+            return ydl.extract_info(url, download=download)
+
+
+class QualityChoiceRequired(RuntimeError):
+    """Raised when the site has no format at the requested height and the
+    user asked to pick from the available ones before downloading."""
+
+    def __init__(self, requested: int, heights: List[int]) -> None:
+        super().__init__(
+            f"{requested}p is not available for this video.")
+        self.requested = int(requested or 0)
+        self.heights = sorted({int(h) for h in heights if h})
 
 # Some sites hand out a media URL that only answers to a request carrying the
 # page's own Referer/Origin. Supplying them is a normal-request fix, nothing
@@ -211,6 +278,19 @@ class MediaOptions:
 
 
 @lru_cache(maxsize=1)
+def _default_parts_dir() -> str:
+    """Scratch folder for in-progress fragments (kept out of the downloads)."""
+    import tempfile
+
+    path = os.path.join(tempfile.gettempdir(), "cbnLoad-parts")
+    try:
+        os.makedirs(path, exist_ok=True)
+    except OSError:
+        return ""
+    return path
+
+
+@lru_cache(maxsize=1)
 def js_runtimes() -> Dict[str, Dict[str, str]]:
     """Locate a JS runtime so yt-dlp can solve YouTube's signatures."""
     found: Dict[str, Dict[str, str]] = {}
@@ -257,8 +337,20 @@ def _friendly(exc: Exception, media: MediaOptions) -> RuntimeError:
         else:
             message = ("YouTube asked for a sign-in check. Open Settings → Media and set "
                        "“Cookies from browser” to the browser where you are logged into "
-                       "YouTube, then retry.")
+                       "YouTube (Auto-detect usually finds it), then retry.")
         return RuntimeError(message)
+    if "dpapi" in lowered or "failed to decrypt" in lowered:
+        return RuntimeError(
+            "Chrome, Edge and Brave encrypt their cookies with a key no outside "
+            "program may read (App-Bound Encryption), so those profiles cannot be "
+            "used directly. Pick Firefox, Zen, LibreWolf or Waterfox under Settings "
+            "→ Media, or export a cookies.txt with a browser extension and point "
+            "cbnLoad at it.")
+    if "413" in text and "entity too large" in lowered:
+        return RuntimeError(
+            "YouTube rejected the request as too large — the cookie file carried "
+            "a whole browser profile. cbnLoad trims it to the YouTube session"
+            " automatically; re-pick the browser under Settings → Media and retry.")
     if "failed to load cookies" in lowered or "could not copy" in lowered \
             or "cookie" in lowered and "permission" in lowered:
         return RuntimeError("Could not read cookies from that browser (it may be running "
@@ -280,12 +372,27 @@ def _friendly(exc: Exception, media: MediaOptions) -> RuntimeError:
         return RuntimeError("This site put up a JavaScript bot check. cbnLoad solves it "
                            "with its built-in engine — update the app and retry, or pick "
                            "the browser you are signed in with under Settings → Media.")
+    if "moov atom not found" in lowered or "invalid data found when processing input" in lowered \
+            or "invalid data found" in lowered:
+        return RuntimeError(
+            "The media the site sent back is incomplete or unreadable — a segmented "
+            "(HLS) stream broke while it was being stitched, so the file has no "
+            "container header. Retry the download; if it repeats at this height, "
+            "pick a different quality or turn off “Browser impersonation” under "
+            "Settings → Media.")
     if "ffmpeg" in lowered and "not" in lowered:
         return RuntimeError("FFmpeg is required to merge this format. Set the FFmpeg "
                            "folder in Settings → Tools.")
     if "http error 403" in lowered:
         return RuntimeError("The server refused the media request (HTTP 403). Retry, and "
                            "if it repeats enable cookies from browser.")
+    if _is_transport_error(exc):
+        return RuntimeError(
+            "The connection was cut mid-request (curl 55). cbnLoad already retried "
+            "without browser impersonation, so the usual culprits are a VPN/proxy "
+            "that drops the POST or a flaky TLS path. Toggle the proxy (or switch "
+            "it to “System proxy”) and retry; turning off “Browser impersonation” "
+            "under Settings → Media also helps.")
     return RuntimeError(text.strip() or exc.__class__.__name__)
 
 
@@ -306,23 +413,72 @@ class _Logger:
 
 
 def _has_video(fmt: Dict[str, Any]) -> bool:
-    return bool(fmt.get("vcodec") and fmt.get("vcodec") != "none")
+    """yt-dlp semantics: a *missing* codec is unknown, not “no video”.
+
+    Pornhub (and other HLS extractors) answer without ``vcodec``/``acodec``
+    whenever the playlist cannot be read. Reading that as “not a video” made
+    every offered height disappear, so a 360p request fell through to the
+    site's best stream and pulled 600 MB for a ten-minute clip.
+    """
+    codec = fmt.get("vcodec")
+    if codec == "none":
+        return False
+    if codec:
+        return True
+    audio = fmt.get("acodec")
+    return not (audio and audio != "none")
 
 
 def _has_audio(fmt: Dict[str, Any]) -> bool:
-    return bool(fmt.get("acodec") and fmt.get("acodec") != "none")
+    codec = fmt.get("acodec")
+    if codec == "none":
+        return False
+    if codec:
+        return True
+    video = fmt.get("vcodec")
+    return not (video and video != "none")
 
 
 def _height(fmt: Dict[str, Any]) -> int:
+    """Best-effort pixel height, including formats that only carry a label.
+
+    Some extractors leave ``height`` empty and put the size in ``resolution``
+    (``"1080p"``) or ``format_note`` (``"720p60"``). Reading those keeps a
+    stream from looking like a heightless “master” file.
+    """
     try:
-        return int(fmt.get("height") or 0)
+        value = int(fmt.get("height") or 0)
+        if value > 0:
+            return value
     except (TypeError, ValueError):
-        return 0
+        pass
+    for key in ("resolution", "format_note"):
+        match = re.search(r"(\d{3,4})\s*p", str(fmt.get(key) or ""), re.IGNORECASE)
+        if match:
+            return int(match.group(1))
+    return 0
+
+
+def _is_hls(fmt: Dict[str, Any]) -> bool:
+    """True for segmented playlists yt-dlp has to stitch together itself."""
+    protocol = str(fmt.get("protocol") or "").lower()
+    return protocol.startswith("m3u8") or protocol in ("hls", "hls_native")
 
 
 def _score(fmt: Dict[str, Any]) -> tuple:
+    """Best stream at a height, prefering the one the site hands over whole.
+
+    Sites that publish the same height twice (a plain ``https`` MP4 *and* an
+    ``m3u8_native`` playlist — Pornhub does exactly this) used to be scored on
+    bitrate alone, so the HLS variant always won. When the playlist or one of
+    its fragments breaks mid-transfer the stitched file has no ``moov`` atom
+    and ffmpeg answers “Invalid data found when processing input”. The direct
+    file has a known size, resumes cleanly and cannot be half-stitched, so it
+    wins the tie even at a lower nominal bitrate.
+    """
     return (
         _height(fmt),
+        0 if _is_hls(fmt) else 1,
         float(fmt.get("fps") or 0),
         float(fmt.get("tbr") or 0),
         1 if fmt.get("ext") == "mp4" else 0,
@@ -372,21 +528,48 @@ def _pick_audio(audios: List[Dict[str, Any]], wanted: str) -> Dict[str, Any]:
     )
 
 
+def available_heights(info: Dict[str, Any]) -> List[int]:
+    """Every distinct video height the site offers, smallest first."""
+    return sorted({
+        _height(f) for f in (info.get("formats") or [])
+        if f.get("format_id") and _has_video(f) and _height(f)
+    })
+
+
 def choose_format(info: Dict[str, Any], max_height: int,
-                  audio_language: str = "original") -> tuple[str, Optional[str], str, bool]:
-    """Return (format_selector, merge_container, label, expect_audio)."""
+                  audio_language: str = "original",
+                  fallback: str = "nearest") -> tuple[str, Optional[str], str, bool]:
+    """Return (format_selector, merge_container, label, expect_audio).
+
+    ``fallback`` decides what happens when the site has no stream at exactly
+    the requested height: ``nearest`` downloads the closest one, ``ask`` raises
+    :class:`QualityChoiceRequired` so the UI can show the available heights.
+    """
     formats = [f for f in (info.get("formats") or []) if f.get("format_id")]
     videos = [f for f in formats if _has_video(f)]
     audios = [f for f in formats if _has_audio(f) and not _has_video(f)]
     wanted_audio = _audio_preference(audio_language, info)
 
-    within = [f for f in videos if not _height(f) or _height(f) <= max_height]
-    if not within:
-        heights = [_height(f) for f in videos if _height(f)]
-        if heights:
-            raise RuntimeError(
-                f"No video format at or below {max_height}p. Lowest available is {min(heights)}p."
-            )
+    # Formats without a height are usually the site's adaptive/master stream.
+    # Letting them through silently defeats the user's cap (a request for 240p
+    # ended up pulling the 1080p master), so they only count when the site gives
+    # us no heights at all.
+    known = [f for f in videos if _height(f)]
+    low = max(1, int(max_height or 0))
+    if known:
+        heights = sorted({_height(f) for f in known})
+        exact = [f for f in known if _height(f) == low]
+        if exact:
+            within = exact
+        elif str(fallback or "nearest").lower() == "ask":
+            raise QualityChoiceRequired(low, heights)
+        else:
+            # Closest height to the request, never the best-available: a 480p
+            # request on a video that only has 560p/1080p must land on 560p.
+            closest = min(heights, key=lambda h: (abs(h - low), h))
+            within = [f for f in known if _height(f) == closest]
+    else:
+        # No height metadata anywhere (direct MP4/HLS links): nothing to cap.
         within = videos
 
     video_only = [f for f in within if not _has_audio(f)]
@@ -445,11 +628,21 @@ def _base_opts(proxies: Optional[dict], ffmpeg_dir: str, sink,
     # Cookies are the supported way to pass an existing signed-in session.
     cookies_file = os.path.expandvars(os.path.expanduser(media.cookies_file))
     if cookies_file and os.path.isfile(cookies_file):
-        opts["cookiefile"] = cookies_file
+        # A full profile export is ~240 KB of Google cookies; YouTube answers
+        # that request with 413 / curl 55 instead of the video.
+        from ..cookies import prune_file
+        opts["cookiefile"] = prune_file(cookies_file)
     elif media.cookies_browser not in ("", "Off", "off"):
         browser = _BROWSER_KEYS.get(media.cookies_browser.strip().lower())
         if browser:
             opts["cookiesfrombrowser"] = (browser,)
+        else:
+            # Zen and friends: yt-dlp has no reader for them, so export the
+            # profile's cookies to a Netscape file first.
+            from ..cookies import resolve as resolve_cookies
+            path, _message = resolve_cookies(media.cookies_browser)
+            if path:
+                opts["cookiefile"] = path
 
     if media.js_runtime != "off":
         runtimes = js_runtimes()
@@ -474,8 +667,7 @@ def probe_media(url: str, proxies: Optional[dict] = None, ffmpeg_dir: str = "",
     if headers:
         opts["http_headers"] = headers
     try:
-        with yt_dlp.YoutubeDL(opts) as ydl:
-            info = ydl.extract_info(url, download=False)
+        info = _extract_info(opts, url, sink=sink)
     except Exception as exc:  # noqa: BLE001 - re-raised with a useful message
         raise _friendly(exc, media) from exc
     if not isinstance(info, dict):
@@ -504,8 +696,7 @@ def probe_playlist(url: str, proxies: Optional[dict] = None, ffmpeg_dir: str = "
     if headers:
         opts["http_headers"] = headers
     try:
-        with yt_dlp.YoutubeDL(opts) as ydl:
-            info = ydl.extract_info(url, download=False)
+        info = _extract_info(opts, url, sink=sink)
     except Exception as exc:  # noqa: BLE001
         raise _friendly(exc, media) from exc
     if not isinstance(info, dict):
@@ -564,6 +755,7 @@ def playlist_entries(info: Dict[str, Any]) -> List[Dict[str, Any]]:
 
 def _find_output(info: Dict[str, Any], ydl, hooks: List[str], folder: str,
                  since: float) -> Optional[str]:
+    """``ydl`` may be None when the download ran through the retry helper."""
     candidates: List[str] = []
     for path in reversed(hooks):
         if path and path not in candidates:
@@ -575,14 +767,15 @@ def _find_output(info: Dict[str, Any], ydl, hooks: List[str], folder: str,
     for item in (info or {}).get("requested_downloads") or []:
         if isinstance(item, dict) and item.get("filepath"):
             candidates.append(item["filepath"])
-    try:
-        prepared = ydl.prepare_filename(info)
-        candidates.append(prepared)
-        stem, _ = os.path.splitext(prepared)
-        for ext in (".mp4", ".mkv", ".webm", ".mov", ".m4v", ".avi", ".mp3", ".m4a", ".opus", ".flac"):
-            candidates.append(stem + ext)
-    except Exception:
-        pass
+    if ydl is not None:
+        try:
+            prepared = ydl.prepare_filename(info)
+            candidates.append(prepared)
+            stem, _ = os.path.splitext(prepared)
+            for ext in (".mp4", ".mkv", ".webm", ".mov", ".m4v", ".avi", ".mp3", ".m4a", ".opus", ".flac"):
+                candidates.append(stem + ext)
+        except Exception:
+            pass
     for path in candidates:
         if path and os.path.isfile(path):
             return path
@@ -590,6 +783,7 @@ def _find_output(info: Dict[str, Any], ydl, hooks: List[str], folder: str,
         for path in glob.glob(os.path.join(folder, "*")):
             try:
                 if (os.path.isfile(path) and os.path.getmtime(path) >= since - 2
+                        and "-Frag" not in os.path.basename(path)
                         and not path.endswith((".part", ".ytdl", ".tmp", ".txt", ".json"))):
                     return path
             except OSError:
@@ -597,6 +791,40 @@ def _find_output(info: Dict[str, Any], ydl, hooks: List[str], folder: str,
     except OSError:
         pass
     return None
+
+
+def _unique_path(folder: str, name: str) -> str:
+    target = os.path.join(folder, name)
+    if not os.path.exists(target):
+        return target
+    stem, ext = os.path.splitext(name)
+    for index in range(2, 1000):
+        candidate = os.path.join(folder, f"{stem} ({index}){ext}")
+        if not os.path.exists(candidate):
+            return candidate
+    return target
+
+
+def _move_into_folder(final: str, folder: str) -> str:
+    """Move the finished media (and its subtitle files) out of scratch."""
+    name = os.path.basename(final)
+    target = _unique_path(folder, name)
+    try:
+        shutil.move(final, target)
+    except (OSError, shutil.Error) as exc:
+        log.warning("could not move %s into %s: %s", final, folder, exc)
+        return final
+    stem, _ = os.path.splitext(final)
+    for extra in glob.glob(glob.escape(stem) + ".*"):
+        if extra == final or not os.path.isfile(extra):
+            continue
+        if extra.endswith((".part", ".ytdl", ".tmp")) or "-Frag" in os.path.basename(extra):
+            continue
+        try:
+            shutil.move(extra, _unique_path(folder, os.path.basename(extra)))
+        except (OSError, shutil.Error) as exc:
+            log.warning("could not move %s: %s", extra, exc)
+    return target
 
 
 def write_sidecars(info: Dict[str, Any], media_path: str, save_description: bool,
@@ -650,19 +878,22 @@ class YtDlpEngine:
                  sink: Optional[Callable[[str], None]] = None,
                  cancel: Optional[threading.Event] = None,
                  speed_limit_kbps: int = 0,
-                 media: Optional[MediaOptions] = None) -> None:
+                 media: Optional[MediaOptions] = None,
+                 temp_dir: str = "") -> None:
         self.proxies = proxies
         self.ffmpeg_dir = ffmpeg_dir
         self.sink = sink
         self.cancel = cancel or threading.Event()
         self.speed_limit = max(0, int(speed_limit_kbps)) * 1024
         self.media = media or MediaOptions()
+        self.temp_dir = temp_dir
 
     def download(self, url: str, folder: str, quality: int = 1080,
                  audio_only: bool = False, audio_format: str = "mp3",
                  subtitles: str = "off", audio_language: str = "original",
                  outtmpl: str = "%(title)s.%(ext)s",
                  merge_container: str = "auto",
+                 quality_fallback: str = "nearest",
                  on_progress: Optional[ProgressFn] = None,
                  on_status: Optional[Callable[[str], None]] = None,
                  on_info: Optional[Callable[[Dict[str, Any]], None]] = None) -> tuple[str, Dict[str, Any]]:
@@ -698,12 +929,29 @@ class YtDlpEngine:
             if isinstance(path, str) and path not in hooks:
                 hooks.append(path)
 
+        # Download into the scratch folder and move the finished file over.
+        # yt-dlp keeps ``.part``/``.part-FragN.part``/``.ytdl`` files next to the
+        # output it was told to write, so pointing it at the download folder put
+        # every fragment in front of the user. Working in scratch keeps the
+        # download folder holding only finished files; resume still works
+        # because the partial data stays in scratch between runs.
+        work = self.temp_dir or _default_parts_dir()
+        if work:
+            try:
+                os.makedirs(work, exist_ok=True)
+            except OSError:
+                work = ""
+        work = work or folder
+
         opts = _base_opts(self.proxies, self.ffmpeg_dir, self.sink, self.media)
         headers = _site_headers(url)
         if headers:
             opts["http_headers"] = headers
         opts.update({
-            "outtmpl": os.path.join(folder, outtmpl),
+            "outtmpl": os.path.join(work, outtmpl),
+            # Half-finished fragments belong in a scratch folder, not next to the
+            # finished files: a segmented download used to drop dozens of
+            # ``.part``/``.part-FragN.part`` files into the download folder.
             "continuedl": True,
             "nopart": False,
             "overwrites": False,
@@ -714,11 +962,10 @@ class YtDlpEngine:
         })
         if self.speed_limit:
             opts["ratelimit"] = self.speed_limit
-
         status("Reading media information…")
         try:
-            with yt_dlp.YoutubeDL({**opts, "skip_download": True}) as probe:
-                info = probe.extract_info(url, download=False)
+            info = _extract_info({**opts, "skip_download": True}, url,
+                                 sink=self.sink)
         except Exception as exc:  # noqa: BLE001
             raise _friendly(exc, self.media) from exc
         if not isinstance(info, dict):
@@ -752,10 +999,16 @@ class YtDlpEngine:
             label = f"audio · {audio_format}"
         else:
             try:
-                selector, container, label, _ = choose_format(info, quality, audio_language)
+                selector, container, label, _ = choose_format(
+                    info, quality, audio_language, quality_fallback)
+            except QualityChoiceRequired:
+                raise                     # the UI asks the user; never guess
             except RuntimeError:
-                # Direct media URLs and some extractors expose a single stream
-                # with no format table; let yt-dlp pick its own best.
+                # Only formats with no video stream at all reach this (direct
+                # media links): let yt-dlp pick, never ignore a size the user
+                # chose for a real video.
+                if any(_has_video(f) for f in (info.get("formats") or [])):
+                    raise
                 selector, container, label = "bestvideo*+bestaudio/best", None, "best available"
             opts["format"] = selector
             if merge_container in ("mp4", "mkv"):
@@ -777,17 +1030,19 @@ class YtDlpEngine:
 
         status(f"Downloading · {label}")
         try:
-            with yt_dlp.YoutubeDL(opts) as ydl:
-                result = ydl.extract_info(url, download=True)
-                if result and result.get("entries"):
-                    entries = [e for e in result.get("entries") or [] if e]
-                    result = entries[0] if entries else result
-                final = _find_output(result or info, ydl, hooks, folder, started)
+            result = _extract_info(opts, url, download=True, sink=self.sink)
+            if result and result.get("entries"):
+                entries = [e for e in result.get("entries") or [] if e]
+                result = entries[0] if entries else result
+            final = _find_output(result or info, None, hooks, work, started)
         except yt_dlp.utils.DownloadCancelled:
             raise
         except Exception as exc:  # noqa: BLE001
             raise _friendly(exc, self.media) from exc
         if not final:
             raise RuntimeError("yt-dlp finished but the output file could not be located.")
+        if os.path.normcase(os.path.dirname(os.path.abspath(final))) != \
+                os.path.normcase(os.path.abspath(folder)):
+            final = _move_into_folder(final, folder)
         status("Download complete")
         return final, (result or info)

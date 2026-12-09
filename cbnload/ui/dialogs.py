@@ -60,6 +60,72 @@ class BaseDialog(QDialog):
         self.root.setSpacing(14)
 
 
+class QualityChoiceDialog(BaseDialog):
+    """Shown when the chosen height does not exist on the video.
+
+    Lists the heights the site actually offers and returns the pick in
+    ``self.quality`` so the manager can re-queue the parked task.
+    """
+
+    def __init__(self, parent: Optional[QWidget], theme: Theme, media_title: str,
+                 requested: int, heights: List[int]) -> None:
+        super().__init__(parent, "Pick a quality", 460)
+        self.theme = theme
+        self.quality = 0
+        options = [int(h) for h in heights if h] or []
+
+        heading = QLabel("That quality is not available")
+        heading.setProperty("role", "h1")
+        self.root.addWidget(heading)
+
+        body = QLabel(
+            f"“{int(requested)}p” is not offered for this video. "
+            f"cbnLoad found these instead — pick the one you want:"
+        )
+        body.setProperty("role", "muted")
+        body.setWordWrap(True)
+        self.root.addWidget(body)
+
+        if media_title:
+            card = Card(padding=12, object_name="CardFlat")
+            title = QLabel(media_title)
+            title.setProperty("role", "card-title")
+            title.setWordWrap(True)
+            card.body.addWidget(title)
+            self.root.addWidget(card)
+
+        self.picker = QComboBox()
+        for height in options:
+            self.picker.addItem(f"{height}p", height)
+        nearest = min(options, key=lambda h: (abs(h - int(requested or 0)), h)) if options else 0
+        index = self.picker.findData(nearest)
+        if index >= 0:
+            self.picker.setCurrentIndex(index)
+        self.root.addWidget(_field(self, "Available quality", self.picker))
+
+        hint = QLabel("You can change the default in Settings → Downloads: "
+                      "always take the closest quality, or always ask.")
+        hint.setProperty("role", "small")
+        hint.setWordWrap(True)
+        self.root.addWidget(hint)
+
+        buttons = QHBoxLayout()
+        buttons.addStretch(1)
+        cancel = QPushButton("Cancel")
+        cancel.clicked.connect(self.reject)
+        download = QPushButton("Download")
+        download.setProperty("variant", "accent")
+        download.clicked.connect(self._accept)
+        download.setEnabled(bool(options))
+        buttons.addWidget(cancel)
+        buttons.addWidget(download)
+        self.root.addLayout(buttons)
+
+    def _accept(self) -> None:
+        self.quality = int(self.picker.currentData() or 0)
+        self.accept()
+
+
 # --------------------------------------------------------------------- add
 class AddDownloadDialog(BaseDialog):
     """Collects a URL plus its destination route."""

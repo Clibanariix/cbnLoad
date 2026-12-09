@@ -3,23 +3,26 @@ from __future__ import annotations
 
 from typing import Dict, List, Optional
 
-from PySide6.QtCore import QSize, Qt, QTimer, Signal
+from PySide6.QtCore import (
+    QAbstractAnimation, QEasingCurve, QPropertyAnimation, QSize, Qt, QTimer, Signal,
+)
 from PySide6.QtGui import QAction, QCloseEvent, QIcon, QKeySequence, QShortcut
 from PySide6.QtWidgets import (
-    QApplication, QFrame, QHBoxLayout, QLabel, QMainWindow, QMenu,
-    QPushButton, QStackedWidget, QSystemTrayIcon, QVBoxLayout, QWidget,
+    QApplication, QFrame, QGraphicsOpacityEffect, QHBoxLayout, QLabel,
+    QMainWindow, QMenu, QPushButton, QStackedWidget, QSystemTrayIcon,
+    QVBoxLayout, QWidget,
 )
 
 from .. import APP_NAME, VERSION
 from ..i18n import apply_tree, set_language, tr
 from ..manager import DownloadManager
-from ..models import human_speed
+from ..models import ANALYZING, RUNNING, human_speed
 from ..settings import SettingsStore
 from ..store import StateStore
 from ..themes import Theme, apply_theme, get_theme
-from .dialogs import AddDownloadDialog
+from .dialogs import AddDownloadDialog, QualityChoiceDialog
 from .icons import icon, render_pixmap
-from .logo import badge_icon, logo_icon, logo_pixmap
+from .logo import badge_icon, logo_icon, logo_pixmap, state_icon
 from .pages import AboutPage, HistoryPage, HomePage, QueuesPage, SchedulesPage
 from .settings_page import SettingsPage
 from .widgets import AuroraRoot, PressAnimator, ToastHost, divider
@@ -34,7 +37,9 @@ class Sidebar(QFrame):
         self.setObjectName("Sidebar")
         self.setFixedWidth(222)
         self.theme = theme
+        self._compact = False
         layout = QVBoxLayout(self)
+        self._layout = layout
         layout.setContentsMargins(16, 18, 16, 16)
         layout.setSpacing(10)
 
@@ -46,12 +51,12 @@ class Sidebar(QFrame):
         brand_row.addWidget(self.logo)
         brand_col = QVBoxLayout()
         brand_col.setSpacing(0)
-        name = QLabel("cbnLoad")
-        name.setProperty("role", "brand")
-        tag = QLabel("download manager")
-        tag.setProperty("role", "small")
-        brand_col.addWidget(name)
-        brand_col.addWidget(tag)
+        self.brand_name = QLabel("cbnLoad")
+        self.brand_name.setProperty("role", "brand")
+        self.brand_tag = QLabel("download manager")
+        self.brand_tag.setProperty("role", "small")
+        brand_col.addWidget(self.brand_name)
+        brand_col.addWidget(self.brand_tag)
         brand_row.addLayout(brand_col, 1)
         layout.addLayout(brand_row)
         layout.addSpacing(6)
@@ -76,6 +81,8 @@ class Sidebar(QFrame):
             btn.setCursor(Qt.PointingHandCursor)
             btn.setIconSize(QSize(17, 17))
             btn.setProperty("icon_name", icon_name)
+            btn.setProperty("full_text", text)
+            btn.setToolTip(tr(text))
             btn.setChecked(index == 0)
             btn.clicked.connect(lambda _=False, i=index: self.navigate.emit(i))
             layout.addWidget(btn)
@@ -91,6 +98,23 @@ class Sidebar(QFrame):
         footer.setProperty("role", "small")
         layout.addWidget(footer)
         self.refresh_theme(theme)
+
+    def set_compact(self, compact: bool) -> None:
+        """Icon-only rail for small windows; labels come back when there is room."""
+        compact = bool(compact)
+        if compact == self._compact:
+            return
+        self._compact = compact
+        self.setFixedWidth(66 if compact else 222)
+        self._layout.setContentsMargins(*((10, 16, 10, 14) if compact else (16, 18, 16, 16)))
+        self.brand_name.setVisible(not compact)
+        self.brand_tag.setVisible(not compact)
+        self.new_btn.setText("+" if compact else "  " + tr("New download"))
+        self.new_btn.setToolTip(tr("New download"))
+        for btn in self.nav_buttons:
+            text = tr(str(btn.property("full_text") or ""))
+            btn.setText("" if compact else "  " + text)
+            btn.setToolTip(text)
 
     def set_active(self, index: int) -> None:
         for i, btn in enumerate(self.nav_buttons):
@@ -122,8 +146,17 @@ class MainWindow(QMainWindow):
 
         self.manager = DownloadManager(store, settings_store, self)
         self.setWindowTitle(f"{APP_NAME} — {tr('Media Downloader')}")
-        self.setMinimumSize(1020, 700)
-        self.setWindowIcon(badge_icon(self.theme))
+        # Small enough to sit beside a browser on a laptop without going
+        # fullscreen; every page reflows below 1040px (compact rail, 2×2 stats).
+        self.setMinimumSize(820, 600)
+        self._compact_sidebar: bool | None = None
+        self._brand_busy: bool | None = None
+        self._brand_timer = QTimer(self)
+        self._brand_timer.setSingleShot(True)
+        self._brand_timer.setInterval(250)
+        self._brand_timer.timeout.connect(self._sync_brand_icon)
+        self._page_anims: list = []
+        self.setWindowIcon(state_icon(self.theme))
         self._click_animator = PressAnimator(self)
         QApplication.instance().installEventFilter(self._click_animator)
 
@@ -164,6 +197,11 @@ class MainWindow(QMainWindow):
         self.manager.notified.connect(self._notify)
         self.manager.overall_speed.connect(self.sidebar.set_speed)
         self.manager.schedules_changed.connect(self._sync_scheduler)
+        self.manager.quality_choice_required.connect(self._ask_quality)
+        # Purple tile at rest, blue progress tile while anything downloads.
+        self.manager.task_updated.connect(lambda *_: self._brand_timer.start())
+        self.manager.state_changed.connect(self._brand_timer.start)
+        self._sync_brand_icon()
 
         QShortcut(QKeySequence("Ctrl+N"), self, activated=self.open_new_download)
         QShortcut(QKeySequence("Ctrl+,"), self, activated=lambda: self._navigate(4))
@@ -171,6 +209,7 @@ class MainWindow(QMainWindow):
         self._build_tray()
         self._restore_geometry()
         apply_tree(self)
+        self._apply_compact_layout()
         self._navigate(0)
 
         from ..scheduler import SchedulerService
@@ -182,7 +221,7 @@ class MainWindow(QMainWindow):
 
     # ----------------------------------------------------------------- tray
     def _build_tray(self) -> None:
-        self.tray = QSystemTrayIcon(badge_icon(self.theme), self)
+        self.tray = QSystemTrayIcon(state_icon(self.theme), self)
         self.tray.setToolTip(f"{APP_NAME} {VERSION}")
         menu = QMenu()
         self.action_show = QAction("Show window", self)
@@ -223,9 +262,50 @@ class MainWindow(QMainWindow):
         self.sidebar.set_active(index)
         page = self.pages[index]
         page.on_show()
+        self._fade_in(page)
         self.settings.last_page = ["home", "queues", "schedules", "history",
                                    "settings", "about"][index]
         self.settings_store.save(delay=1.0)
+
+    def _fade_in(self, page: QWidget) -> None:
+        """A calm 260 ms fade whenever the page changes."""
+        if not getattr(self.settings, "ui_animations", True):
+            return
+        effect = QGraphicsOpacityEffect(page)
+        effect.setOpacity(0.15)
+        page.setGraphicsEffect(effect)
+        anim = QPropertyAnimation(effect, b"opacity", self)
+        anim.setDuration(260)
+        anim.setStartValue(0.15)
+        anim.setEndValue(1.0)
+        anim.setEasingCurve(QEasingCurve.OutCubic)
+        anim.finished.connect(lambda p=page: p.setGraphicsEffect(None))
+        self._page_anims = [a for a in self._page_anims
+                            if a.state() == QAbstractAnimation.Running] + [anim]
+        anim.start()
+
+    def _sync_brand_icon(self) -> None:
+        busy = any(task.status in (RUNNING, ANALYZING) for task in self.store.tasks)
+        if busy == self._brand_busy:
+            return
+        self._brand_busy = busy
+        icon = state_icon(self.theme, busy)
+        self.setWindowIcon(icon)
+        tray = getattr(self, "tray", None)
+        if tray is not None:
+            tray.setIcon(icon)
+        app = QApplication.instance()
+        if app is not None:
+            app.setWindowIcon(icon)
+
+    def _ask_quality(self, task_id: str, heights, requested: int) -> None:
+        """The site had no stream at the chosen height — let the user pick."""
+        task = self.store.find_task(task_id)
+        dialog = QualityChoiceDialog(self, self.theme,
+                                     task.display_title if task else "",
+                                     int(requested or 0), list(heights or []))
+        if dialog.exec() == QualityChoiceDialog.Accepted and dialog.quality:
+            self.manager.set_task_quality(task_id, dialog.quality)
 
     def open_new_download(self) -> None:
         dialog = AddDownloadDialog(self.store, self.settings_store, self.theme, self)
@@ -258,6 +338,17 @@ class MainWindow(QMainWindow):
         pass
 
     # ------------------------------------------------------------- language
+    def resizeEvent(self, event) -> None:  # noqa: N802
+        super().resizeEvent(event)
+        self._apply_compact_layout()
+
+    def _apply_compact_layout(self) -> None:
+        compact = self.width() < 1040
+        if compact == self._compact_sidebar:
+            return
+        self._compact_sidebar = compact
+        self.sidebar.set_compact(compact)
+
     def set_language(self, code: str) -> None:
         set_language(code)
         self.settings.language = code
@@ -286,8 +377,9 @@ class MainWindow(QMainWindow):
         for page in self.pages:
             page.refresh_theme(self.theme)
         self.toasts.set_theme(self.theme)
-        self.tray.setIcon(badge_icon(self.theme))
-        self.setWindowIcon(badge_icon(self.theme))
+        icon = state_icon(self.theme, bool(self._brand_busy))
+        self.tray.setIcon(icon)
+        self.setWindowIcon(icon)
         self.style().unpolish(self)
         self.style().polish(self)
         self.update()

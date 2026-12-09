@@ -7,8 +7,8 @@ from typing import Dict, List, Optional
 
 from PySide6.QtCore import QSize, Qt, QTimer, Signal
 from PySide6.QtWidgets import (
-    QCheckBox, QComboBox, QFrame, QHBoxLayout, QLabel, QPushButton,
-    QScrollArea, QSizePolicy, QSpinBox, QVBoxLayout, QWidget,
+    QCheckBox, QComboBox, QFrame, QGridLayout, QHBoxLayout, QLabel, QLineEdit,
+    QPushButton, QScrollArea, QSizePolicy, QSpinBox, QVBoxLayout, QWidget,
 )
 
 from .. import VERSION
@@ -46,6 +46,14 @@ class BasePage(QWidget):
     def on_show(self) -> None:
         pass
 
+    def resizeEvent(self, event) -> None:  # noqa: N802
+        """Tighter page gutters once the window stops being comfortable."""
+        super().resizeEvent(event)
+        narrow = self.width() < 780
+        margins = (16, 14, 16, 12) if narrow else (26, 22, 26, 18)
+        if self.root.contentsMargins().left() != margins[0]:
+            self.root.setContentsMargins(*margins)
+
     def header(self, title: str, subtitle: str) -> tuple[QLabel, QHBoxLayout]:
         row = QHBoxLayout()
         column = QVBoxLayout()
@@ -54,6 +62,7 @@ class BasePage(QWidget):
         heading.setProperty("role", "h1")
         sub = QLabel(subtitle)
         sub.setProperty("role", "muted")
+        sub.setWordWrap(True)
         column.addWidget(heading)
         column.addWidget(sub)
         row.addLayout(column, 1)
@@ -64,16 +73,34 @@ class BasePage(QWidget):
 # -------------------------------------------------------------------- home
 class HomePage(BasePage):
     FILTERS = [("All", "all"), ("Active", "active"), ("Queued", "queued"),
-               ("Completed", "done"), ("Failed", "failed")]
+               ("Paused", "paused"), ("Completed", "done"), ("Failed", "failed")]
+    KINDS = [("All types", "all"), ("Video", "video"), ("Audio", "audio"),
+             ("Files", "file"), ("Playlists", "playlist")]
+    SORTS = [("Smart order", "smart"), ("Newest first", "newest"),
+             ("Oldest first", "oldest"), ("Largest first", "largest"),
+             ("Name A–Z", "name")]
+    # Group headings used when the list is unfiltered, so a big pile of rows
+    # reads as a few short sections instead of one long soup.
+    GROUPS = [("Downloading", "active"), ("Waiting in line", "queued"),
+              ("Paused", "paused"), ("Failed", "failed"),
+              ("Finished", "done")]
 
     def __init__(self, manager: DownloadManager, theme: Theme, parent=None) -> None:
         super().__init__(manager, theme, parent)
         self._cards: Dict[str, DownloadCard] = {}
+        self._headers: List[QWidget] = []
         self._filter = "all"
+        self._kind = "all"
+        self._sort = "smart"
+        self._search = ""
         self._refresh_timer = QTimer(self)
         self._refresh_timer.setSingleShot(True)
         self._refresh_timer.setInterval(120)
         self._refresh_timer.timeout.connect(self.rebuild)
+        self._search_timer = QTimer(self)
+        self._search_timer.setSingleShot(True)
+        self._search_timer.setInterval(180)
+        self._search_timer.timeout.connect(self._apply_search)
 
         _, head_row = self.header("Downloads", "Everything cbnLoad is fetching, in one place.")
         self.new_btn = QPushButton("  New download")
@@ -81,18 +108,49 @@ class HomePage(BasePage):
         self.new_btn.setIcon(icon("plus", theme.accent_text, 16))
         self.new_btn.setIconSize(QSize(15, 15))
         self.new_btn.setCursor(Qt.PointingHandCursor)
+        self.clear_btn = QPushButton("Clear finished")
+        self.clear_btn.setProperty("variant", "ghost")
+        self.clear_btn.setCursor(Qt.PointingHandCursor)
+        self.clear_btn.clicked.connect(self._clear_finished)
+        head_row.addWidget(self.clear_btn, 0, Qt.AlignTop)
         head_row.addWidget(self.new_btn, 0, Qt.AlignTop)
 
-        stats_row = QHBoxLayout()
-        stats_row.setSpacing(12)
+        self.stats_grid = QGridLayout()
+        self.stats_grid.setSpacing(12)
         self.stat_active = StatCard("Active now", "0", "bolt")
         self.stat_queued = StatCard("In queue", "0", "queue")
         self.stat_done = StatCard("Completed", "0", "check")
         self.stat_speed = StatCard("Total speed", "—", "speed")
-        for card in (self.stat_active, self.stat_queued, self.stat_done, self.stat_speed):
+        self._stat_cards = [self.stat_active, self.stat_queued,
+                            self.stat_done, self.stat_speed]
+        for card in self._stat_cards:
             card.refresh(self.theme)
-            stats_row.addWidget(card, 1)
-        self.root.addLayout(stats_row)
+        self._stat_columns = 0
+        self._layout_stats(4)
+        self.root.addLayout(self.stats_grid)
+
+        # One row of controls: find a download, narrow by kind, choose an order.
+        tools = QHBoxLayout()
+        tools.setSpacing(8)
+        self.search_edit = QLineEdit()
+        self.search_edit.setPlaceholderText(tr("Search title, link or site…"))
+        self.search_edit.setClearButtonEnabled(True)
+        self.search_edit.setMinimumWidth(150)
+        self.search_edit.textChanged.connect(self._on_search_text)
+        tools.addWidget(self.search_edit, 1)
+        self.kind_combo = QComboBox()
+        for label, key in self.KINDS:
+            self.kind_combo.addItem(tr(label), key)
+        self.kind_combo.setMinimumWidth(118)
+        self.kind_combo.currentIndexChanged.connect(self._on_kind)
+        tools.addWidget(self.kind_combo)
+        self.sort_combo = QComboBox()
+        for label, key in self.SORTS:
+            self.sort_combo.addItem(tr(label), key)
+        self.sort_combo.setMinimumWidth(128)
+        self.sort_combo.currentIndexChanged.connect(self._on_sort)
+        tools.addWidget(self.sort_combo)
+        self.root.addLayout(tools)
 
         chips = QHBoxLayout()
         chips.setSpacing(6)
@@ -107,10 +165,6 @@ class HomePage(BasePage):
             chips.addWidget(btn)
             self.filter_buttons.append(btn)
         chips.addStretch(1)
-        self.clear_btn = QPushButton("Clear finished")
-        self.clear_btn.setProperty("variant", "ghost")
-        self.clear_btn.clicked.connect(self._clear_finished)
-        chips.addWidget(self.clear_btn)
         self.root.addLayout(chips)
 
         self.scroll = QScrollArea()
@@ -140,10 +194,40 @@ class HomePage(BasePage):
         self.rebuild()
 
     # ------------------------------------------------------------- filters
+    def _layout_stats(self, columns: int) -> None:
+        columns = 2 if columns < 4 else 4
+        if columns == self._stat_columns:
+            return
+        self._stat_columns = columns
+        for card in self._stat_cards:
+            self.stats_grid.removeWidget(card)
+        for index, card in enumerate(self._stat_cards):
+            self.stats_grid.addWidget(card, index // columns, index % columns)
+
+    def resizeEvent(self, event) -> None:  # noqa: N802
+        super().resizeEvent(event)
+        self._layout_stats(4 if self.width() >= 860 else 2)
+
     def _set_filter(self, key: str) -> None:
         self._filter = key
         for btn, (_, k) in zip(self.filter_buttons, self.FILTERS):
             btn.setChecked(k == key)
+        self.rebuild()
+
+    def _on_search_text(self, text: str) -> None:
+        self._search_text = text
+        self._search_timer.start()
+
+    def _apply_search(self) -> None:
+        self._search = getattr(self, "_search_text", "") or ""
+        self.rebuild()
+
+    def _on_kind(self, _index: int) -> None:
+        self._kind = self.kind_combo.currentData() or "all"
+        self.rebuild()
+
+    def _on_sort(self, _index: int) -> None:
+        self._sort = self.sort_combo.currentData() or "smart"
         self.rebuild()
 
     def _schedule(self) -> None:
@@ -162,23 +246,95 @@ class HomePage(BasePage):
         self._update_stats()
 
     # ------------------------------------------------------------ building
+    @staticmethod
+    def _kind_of(task: Task) -> str:
+        if task.audio_only:
+            return "audio"
+        if task.kind == "playlist_item" or task.playlist:
+            return "playlist"
+        if task.engine == "direct":
+            return "file"
+        return "video"
+
     def _matches(self, task: Task) -> bool:
-        if self._filter == "all":
-            return True
         if self._filter == "active":
-            return task.status in (RUNNING, "Analyzing")
-        if self._filter == "queued":
-            return task.status == QUEUED
-        if self._filter == "done":
-            return task.status == DONE
-        if self._filter == "failed":
-            return task.status == FAILED
+            if task.status not in (RUNNING, "Analyzing"):
+                return False
+        elif self._filter == "queued":
+            if task.status != QUEUED:
+                return False
+        elif self._filter == "paused":
+            if task.status != PAUSED:
+                return False
+        elif self._filter == "done":
+            if task.status != DONE:
+                return False
+        elif self._filter == "failed":
+            if task.status != FAILED:
+                return False
+        if self._kind != "all" and self._kind_of(task) != self._kind:
+            return False
+        needle = self._search.strip().lower()
+        if needle:
+            haystack = " ".join((task.title, task.url, task.uploader, task.folder,
+                                 self.store.queue_name(task.queue_id))).lower()
+            if needle not in haystack:
+                return False
         return True
+
+    def _sort_key(self, task: Task):
+        if self._sort == "newest":
+            return (-task.created,)
+        if self._sort == "oldest":
+            return (task.created,)
+        if self._sort == "largest":
+            return (-(task.total or 0), -task.created)
+        if self._sort == "name":
+            return (task.display_title.lower(), -task.created)
+        order = {RUNNING: 0, "Analyzing": 0, QUEUED: 1, FAILED: 2, PAUSED: 3,
+                 DONE: 4, CANCELLED: 5}
+        return (order.get(task.status, 6), -task.created)
+
+    @staticmethod
+    def _group_of(task: Task) -> str:
+        if task.status in (RUNNING, "Analyzing"):
+            return "active"
+        if task.status == QUEUED:
+            return "queued"
+        if task.status == PAUSED:
+            return "paused"
+        if task.status == FAILED:
+            return "failed"
+        return "done"
+
+    def _clear_headers(self) -> None:
+        for header in self._headers:
+            self.list_layout.removeWidget(header)
+            header.hide()
+            header.setParent(None)
+            header.deleteLater()
+        self._headers = []
+
+    def _group_header(self, group: str, count: int) -> QWidget:
+        label, key = next((pair for pair in self.GROUPS if pair[1] == group),
+                          ("Finished", "done"))
+        widget = QWidget()
+        row = QHBoxLayout(widget)
+        row.setContentsMargins(4, 10, 4, 2)
+        row.setSpacing(8)
+        title = QLabel(tr(label))
+        title.setStyleSheet("font-size: 11px; font-weight: 700; letter-spacing: 0.4px;")
+        row.addWidget(title)
+        badge = QLabel(str(count))
+        badge.setProperty("role", "chip")
+        row.addWidget(badge)
+        row.addStretch(1)
+        self._headers.append(widget)
+        return widget
 
     def rebuild(self) -> None:
         tasks = [t for t in self.store.tasks if self._matches(t)]
-        order = {RUNNING: 0, "Analyzing": 0, QUEUED: 1, FAILED: 2, PAUSED: 3, DONE: 4, CANCELLED: 5}
-        tasks.sort(key=lambda t: (order.get(t.status, 6), -t.created))
+        tasks.sort(key=self._sort_key)
         visible_ids = {t.id for t in tasks}
 
         for task_id in list(self._cards):
@@ -189,18 +345,51 @@ class HomePage(BasePage):
                 card.setParent(None)
                 card.deleteLater()
 
-        for index, task in enumerate(tasks):
+        for card in self._cards.values():
+            self.list_layout.removeWidget(card)
+        self._clear_headers()
+
+        grouped = (self._filter == "all" and self._kind == "all"
+                   and self._sort == "smart" and not self._search.strip())
+        counts: Dict[str, int] = {}
+        if grouped:
+            for task in tasks:
+                key = self._group_of(task)
+                counts[key] = counts.get(key, 0) + 1
+
+        widgets: List[QWidget] = []
+        last_group = ""
+        for task in tasks:
+            if grouped:
+                group = self._group_of(task)
+                if group != last_group:
+                    widgets.append(self._group_header(group, counts.get(group, 0)))
+                    last_group = group
             card = self._cards.get(task.id)
             if card is None:
                 card = DownloadCard(task, self.theme, self.store.queue_name(task.queue_id))
                 card.action_requested.connect(self._handle_action)
                 self._cards[task.id] = card
             card.update_from(task, self.store.queue_name(task.queue_id))
-            self.list_layout.insertWidget(index, card)
+            widgets.append(card)
+
+        for index, widget in enumerate(widgets):
+            self.list_layout.insertWidget(index, widget)
 
         has_tasks = bool(tasks)
         self.scroll.setVisible(has_tasks)
         self.empty.setVisible(not has_tasks)
+        if not has_tasks:
+            if self.store.tasks:
+                self.empty.title.setText(tr("No matches"))
+                self.empty.subtitle.setText(tr(
+                    "Nothing here matches the current filters. Clear the search "
+                    "or pick another category."))
+            else:
+                self.empty.title.setText(tr("Nothing downloading yet"))
+                self.empty.subtitle.setText(tr(
+                    "Hit “New download”, drop a link and cbnLoad picks the right "
+                    "engine for it."))
         self._update_stats()
 
     def _update_stats(self) -> None:
@@ -236,6 +425,7 @@ class HomePage(BasePage):
         for stat in (self.stat_active, self.stat_queued, self.stat_done, self.stat_speed):
             stat.refresh(theme)
         self.empty.refresh(theme)
+        self.rebuild()
 
 
 # ------------------------------------------------------------------ queues
@@ -250,8 +440,8 @@ class QueueCard(QFrame):
         self.manager = manager
         self.theme = theme
         layout = QVBoxLayout(self)
-        layout.setContentsMargins(18, 16, 18, 16)
-        layout.setSpacing(10)
+        layout.setContentsMargins(14, 14, 14, 14)
+        layout.setSpacing(8)
 
         top = QHBoxLayout()
         name = QLabel(queue.name)
@@ -272,7 +462,7 @@ class QueueCard(QFrame):
         layout.addWidget(self.meta)
 
         controls = QHBoxLayout()
-        controls.setSpacing(10)
+        controls.setSpacing(6)
         controls.addWidget(self._spin("Simultaneous", queue, "max_concurrent", 1, 12))
         controls.addWidget(self._spin("Priority", queue, "priority", 1, 10))
         controls.addStretch(1)
@@ -303,7 +493,7 @@ class QueueCard(QFrame):
         spin = QSpinBox()
         spin.setRange(low, high)
         spin.setValue(getattr(queue, attr))
-        spin.setFixedWidth(64)
+        spin.setFixedWidth(54)
         spin.valueChanged.connect(lambda value: self._set_attr(attr, value))
         row.addWidget(text)
         row.addWidget(spin)
@@ -707,7 +897,7 @@ class AboutPage(BasePage):
             ("video", "Media engine", "yt-dlp with format selection, playlists and subtitles."),
             ("queue", "Queues", "Concurrency, priority, pause/resume, persisted across restarts."),
             ("clock", "Scheduler", "One-off, daily and weekday runs that survive a hidden window."),
-            ("palette", "Themes", "Twenty palettes applied live, saved automatically."),
+            ("palette", "Themes", "Forty palettes applied live, saved automatically."),
             ("shield", "Integrity", "ffprobe container checks and optional full decode."),
         ]
         grid = QHBoxLayout()

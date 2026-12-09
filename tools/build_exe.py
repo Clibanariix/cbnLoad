@@ -23,16 +23,30 @@ def main() -> int:
         print("PyInstaller is missing — run: pip install pyinstaller", file=sys.stderr)
         return 1
 
+    # --name keeps a running cbnLoad.exe from blocking the build: build a
+    # second binary under another name and the old one can be replaced later.
+    name = "cbnLoad"
+    dist = ROOT / "dist" / "exe"
+    for index, value in enumerate(sys.argv[1:]):
+        if value == "--name" and index + 2 <= len(sys.argv[1:]):
+            name = sys.argv[1:][index + 1]
+        elif value.startswith("--name="):
+            name = value.split("=", 1)[1]
+        elif value == "--distpath" and index + 2 <= len(sys.argv[1:]):
+            dist = ROOT / sys.argv[1:][index + 1]
+        elif value.startswith("--distpath="):
+            dist = ROOT / value.split("=", 1)[1]
+
     icon = ROOT / "cbnload" / "assets" / "logo.ico"
     assets = ROOT / "cbnload" / "assets"
     args = [
         str(ROOT / "run.py"),
-        "--name", "cbnLoad",
+        "--name", name,
         "--onefile",
         "--windowed",
         "--noconfirm",
         "--clean",
-        "--distpath", str(ROOT / "dist" / "exe"),
+        "--distpath", str(dist),
         "--workpath", str(ROOT / "build" / "pyinstaller"),
         "--specpath", str(ROOT / "build"),
         # Every site extractor and its data files must survive the freeze.
@@ -47,7 +61,7 @@ def main() -> int:
 
     print("pyinstaller", " ".join(args))
     pyinstaller.run(args)
-    target = ROOT / "dist" / "exe" / ("cbnLoad.exe" if os.name == "nt" else "cbnLoad")
+    target = dist / (f"{name}.exe" if os.name == "nt" else name)
     if not target.exists():
         print("build finished but the executable is missing", file=sys.stderr)
         return 2

@@ -9,9 +9,10 @@ from __future__ import annotations
 
 from typing import Dict, Iterable, Optional
 
+from PySide6.QtCore import Qt
 from PySide6.QtWidgets import (
-    QCheckBox, QComboBox, QGroupBox, QLabel, QLineEdit, QPushButton,
-    QRadioButton, QTabWidget, QWidget,
+    QApplication, QCheckBox, QComboBox, QGroupBox, QLabel, QLineEdit,
+    QPushButton, QRadioButton, QTabWidget, QWidget,
 )
 
 from .logger import log
@@ -140,6 +141,8 @@ TR: Dict[str, str] = {
     "One-off, daily and weekday runs that survive a hidden window.":
         "اجرای یک‌باره، روزانه و روزهای کاری که با پنجره‌ی مخفی هم می‌مانند.",
     "Themes": "تم‌ها",
+    "Show all themes": "نمایش همه‌ی تم‌ها",
+    "Show fewer themes": "نمایش تم‌های کمتر",
     "Twenty palettes applied live, saved automatically.":
         "بیست پالت زنده اعمال و خودکار ذخیره می‌شوند.",
     "Integrity": "صحت فایل",
@@ -165,6 +168,9 @@ TR: Dict[str, str] = {
     "Waves (drifting bands)": "موج (نوارهای شناور)",
     "Grid (moving lattice)": "شبکه (توری متحرک)",
     "Orbits (rotating rings)": "مدار (حلقه‌های گردان)",
+    "Stars (twinkling dust)": "ستاره (غبار چشمک‌زن)",
+    "Rain (diagonal drizzle)": "باران (نم‌نم مورب)",
+    "Ripples (expanding rings)": "موج دایره‌ای (حلقه‌های بازشونده)",
     "Off (flat background)": "خاموش (پس‌زمینه‌ی ساده)",
     "Click animations": "انیمیشن کلیک",
     "Buttons dip while pressed. Turn off for a plain, instant feel.":
@@ -364,6 +370,64 @@ TR: Dict[str, str] = {
         "FFmpeg پیدا نشد — ادغام و بررسی صحت در دسترس نیست.",
     "No JavaScript runtime found — install Deno or Node for full YouTube support (some formats need it).":
         "محیط اجرای JavaScript پیدا نشد — برای پشتیبانی کامل یوتیوب Deno یا Node نصب کن (بعضی فرمت‌ها به آن نیاز دارند).",
+
+    # ----------------------------------------------------- quality + cookies
+    "When the chosen quality is missing": "وقتی کیفیت انتخاب‌شده موجود نیست",
+    "Download the closest quality": "نزدیک‌ترین کیفیت را دانلود کن",
+    "Ask me — list the available qualities": "از من بپرس — کیفیت‌های موجود را نشان بده",
+    "A 480p request on a video that only has 560p either lands on 560p, or asks you first.":
+        "درخواست ۴۸۰p روی ویدیویی که فقط ۵۶۰p دارد، یا ۵۶۰p دانلود می‌شود یا اول از تو می‌پرسد.",
+    "Download": "دانلود",
+    "Pick a quality": "انتخاب کیفیت",
+    "That quality is not available": "آن کیفیت موجود نیست",
+    "Available quality": "کیفیت‌های موجود",
+    "You can change the default in Settings → Downloads: always take the closest quality, or always ask.":
+        "می‌توانی پیش‌فرض را در تنظیمات → دانلودها عوض کنی: همیشه نزدیک‌ترین کیفیت، یا همیشه پرسیدن.",
+    "Auto-detect (recommended)": "تشخیص خودکار (پیشنهادی)",
+    "Find cookies": "پیدا کردن کوکی",
+    "Sign in…": "ورود…",
+    "Opens YouTube in your browser so you can sign in; then press “Find cookies”.":
+        "یوتیوب را در مرورگر باز می‌کند تا وارد شوی؛ بعد «پیدا کردن کوکی» را بزن.",
+    "Found": "پیدا شد",
+    "No Firefox-family profile found on this machine.":
+        "هیچ پروفایل فایرفاکسی روی این سیستم پیدا نشد.",
+    "Pick the browser you are logged into YouTube with — Zen is supported too. Auto reads the profile with a live YouTube session. Cookies are read locally and never uploaded.":
+        "مرورگری را انتخاب کن که با آن وارد یوتیوب شده‌ای — Zen هم پشتیبانی می‌شود. حالت خودکار پروفایلی را می‌خواند که ورود یوتیوب زنده دارد. کوکی‌ها محلی خوانده می‌شوند و هرگز آپلود نمی‌شوند.",
+    "Segoe UI is the default; monospace and Persian faces are listed too.":
+        "پیش‌فرض Segoe UI است؛ قلم‌های مونو و فارسی هم در فهرست هستند.",
+    "Stars (breathing sky, shooting stars)": "ستاره (آسمان نفس‌کش، شهاب‌های گاه‌به‌گاه)",
+    "Nebula (drifting clouds)": "سحابی (ابرهای شناور)",
+    "Snow (slow falling flakes)": "برف (دانه‌های آرام)",
+    "Bokeh (floating lights)": "بوکه (نورهای شناور)",
+    "Smooth animations": "انیمیشن‌های نرم",
+    "Buttons settle softly and pages fade in. Turn off for a plain, instant feel.":
+        "دکمه‌ها آرام برمی‌گردند و صفحه‌ها نرم محو می‌شوند. برای حس ساده و بی‌درنگ خاموشش کن.",
+    "Petals (drifting blossoms)": "گلبرگ (شکوفه‌های شناور)",
+    "Silk (flowing ribbons)": "ابریشم (روبان‌های روان)",
+    "Constellation (linked stars)": "صورت فلکی (ستاره‌های پیوسته)",
+    "Haze (rolling fog)": "مه (غبارِ غلتان)",
+
+    # ------------------------------------------------- filter toolbar / cards
+    "Search title, link or site…": "جست‌وجوی عنوان، لینک یا سایت…",
+    "All types": "همه‌ی نوع‌ها",
+    "Video": "ویدیو",
+    "Audio": "صدا",
+    "File": "فایل",
+    "Files": "فایل‌ها",
+    "Playlists": "پلی‌لیست",
+    "Playlist": "پلی‌لیست",
+    "Media": "رسانه",
+    "Smart order": "ترتیب هوشمند",
+    "Newest first": "جدیدترین اول",
+    "Oldest first": "قدیمی‌ترین اول",
+    "Largest first": "بزرگ‌ترین اول",
+    "Name A–Z": "نام (الف–ی)",
+    "No matches": "چیزی پیدا نشد",
+    "Nothing here matches the current filters. Clear the search or pick another category.":
+        "هیچ‌چیز با فیلترهای فعلی جور نیست. جست‌وجو را پاک کن یا دسته‌ی دیگری انتخاب کن.",
+    "Downloading": "در حال دانلود",
+    "Waiting in line": "در نوبت",
+    "Finished": "تمام‌شده",
 }
 
 _REVERSE: Dict[str, str] = {v: k for k, v in TR.items() if k != v}
@@ -375,6 +439,15 @@ def current_language() -> str:
 
 def set_language(code: str) -> str:
     _STATE["lang"] = code if code in dict(LANGUAGES).values() else _DEFAULT
+    # Mirroring is part of the language, not something the caller remembers to
+    # do. Setting it here means the very first window is laid out in the saved
+    # direction instead of inheriting Persian RTL and only fixing itself after
+    # the user picks English again.
+    app = QApplication.instance()
+    if app is not None:
+        app.setLayoutDirection(
+            Qt.RightToLeft if _STATE["lang"] == "fa" else Qt.LeftToRight
+        )
     return _STATE["lang"]
 
 

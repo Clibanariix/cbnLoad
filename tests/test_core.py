@@ -197,12 +197,14 @@ class FormatTests(unittest.TestCase):
         _, container, _, _ = choose_format(info, 1080)
         self.assertEqual(container, "mkv")
 
-    def test_height_cap_errors_when_too_low(self):
+    def test_height_cap_below_lowest_takes_smallest_present(self):
+        """No format under the cap: take the smallest, never the largest."""
         info = {"formats": [
             {"format_id": "v", "vcodec": "avc1", "acodec": "mp4a", "height": 1080,
              "ext": "mp4"}]}
-        with self.assertRaises(RuntimeError):
-            choose_format(info, 360)
+        selector, _container, label, _audio = choose_format(info, 360)
+        self.assertEqual(selector, "v")
+        self.assertEqual(label, "1080p")
 
 
 class SafeNameTests(unittest.TestCase):

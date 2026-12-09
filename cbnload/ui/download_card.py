@@ -3,6 +3,7 @@ from __future__ import annotations
 
 import os
 import subprocess
+from datetime import datetime
 from typing import Optional
 
 from PySide6.QtCore import Qt, Signal
@@ -24,6 +25,33 @@ STATUS_COLOURS = {
     DONE: "success", FAILED: "danger", RUNNING: "accent",
     PAUSED: "warning", QUEUED: "muted", CANCELLED: "muted",
 }
+
+
+def _when(timestamp: float) -> str:
+    if not timestamp:
+        return ""
+    try:
+        return datetime.fromtimestamp(timestamp).strftime("%Y-%m-%d  %H:%M")
+    except (OverflowError, OSError, ValueError):
+        return ""
+
+
+def _quality_text(task: Task) -> str:
+    if task.audio_only:
+        return "Audio"
+    if task.engine == "direct":
+        return "File"
+    return f"{task.quality}p" if task.quality else "Media"
+
+
+def _kind_text(task: Task) -> str:
+    if task.audio_only:
+        return "Audio"
+    if task.kind == "playlist_item" or task.playlist:
+        return "Playlist"
+    if task.engine == "direct":
+        return "File"
+    return "Video"
 
 
 class DownloadCard(QFrame):
@@ -59,9 +87,14 @@ class DownloadCard(QFrame):
         top.setSpacing(8)
         self.title = QLabel(task.display_title)
         self.title.setProperty("role", "card-title")
-        self.title.setSizePolicy(QSizePolicy.Expanding, QSizePolicy.Preferred)
+        # Ignored horizontally: a long title must never force the page (and the
+        # window) wider than the user made it.
+        self.title.setSizePolicy(QSizePolicy.Ignored, QSizePolicy.Preferred)
         self.title.setTextInteractionFlags(Qt.TextSelectableByMouse)
         top.addWidget(self.title, 1)
+        self.quality = QLabel(_quality_text(task))
+        self.quality.setProperty("role", "chip")
+        top.addWidget(self.quality)
         self.status = QLabel(task.status)
         self.status.setProperty("role", "chip")
         top.addWidget(self.status)
@@ -69,6 +102,7 @@ class DownloadCard(QFrame):
 
         self.subtitle = QLabel(self._subtitle(task, queue_name))
         self.subtitle.setProperty("role", "small")
+        self.subtitle.setSizePolicy(QSizePolicy.Ignored, QSizePolicy.Preferred)
         self.subtitle.setTextInteractionFlags(Qt.TextSelectableByMouse)
         column.addWidget(self.subtitle)
 
@@ -77,6 +111,7 @@ class DownloadCard(QFrame):
 
         self.meta = QLabel("")
         self.meta.setProperty("role", "small")
+        self.meta.setSizePolicy(QSizePolicy.Ignored, QSizePolicy.Preferred)
         column.addWidget(self.meta)
 
         self.error = QLabel("")
@@ -121,11 +156,12 @@ class DownloadCard(QFrame):
         except Exception:
             host = ""
         bits = [b for b in (host, task.engine.title() if task.engine else "",
-                            queue_name) if b]
+                            queue_name, _kind_text(task)) if b]
         return "  ·  ".join(bits) or task.url
 
     def update_from(self, task: Task, queue_name: str = "") -> None:
         self.title.setText(task.display_title)
+        self.quality.setText(tr(_quality_text(task)))
         self.status.setText(tr(task.status))
         self.subtitle.setText(self._subtitle(task, queue_name))
         self.error.setVisible(task.status == FAILED and bool(task.error))
@@ -158,12 +194,19 @@ class DownloadCard(QFrame):
         elif task.status == DONE:
             self.bar.set_indeterminate(False)
             self.bar.set_value(100)
-            self.meta.setText(f"{human_size(task.total)}   ·   {tr('saved to')} {task.folder}"
-                              if task.folder else human_size(task.total))
+            pieces = [human_size(task.total)]
+            if task.folder:
+                pieces.append(f"{tr('saved to')} {task.folder}")
+            if task.finished:
+                pieces.append(_when(task.finished))
+            self.meta.setText("   ·   ".join(p for p in pieces if p))
         elif task.status == FAILED:
             self.bar.set_indeterminate(False)
             self.bar.set_value(0)
-            self.meta.setText(tr("Failed — retry from the card menu"))
+            pieces = [tr("Failed — retry from the card menu")]
+            if task.finished:
+                pieces.append(_when(task.finished))
+            self.meta.setText("   ·   ".join(pieces))
         elif task.status == PAUSED:
             self.bar.set_indeterminate(False)
             self.bar.set_value(task.progress)

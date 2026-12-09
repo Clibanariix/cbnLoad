@@ -7,13 +7,17 @@ changes through Qt signals so the UI stays in the main thread.
 from __future__ import annotations
 
 import os
+import tempfile
 import threading
 import time
 from typing import Dict, List, Optional
 
 from PySide6.QtCore import QObject, Signal
 
-from .engines import DirectDownloader, MediaOptions, YtDlpEngine, probe_media, probe_url
+from .engines import (
+    DirectDownloader, MediaOptions, QualityChoiceRequired, YtDlpEngine,
+    probe_media, probe_url,
+)
 from .logger import log
 from .models import (
     CANCELLED, DONE, FAILED, PAUSED, QUEUED, RUNNING, SCHEDULED, Task,
@@ -41,6 +45,8 @@ class DownloadManager(QObject):
     log_message = Signal(str)
     notified = Signal(str, str)          # title, body
     overall_speed = Signal(float)
+    # task id, available heights, requested height — the UI asks which to use.
+    quality_choice_required = Signal(str, object, int)
 
     def __init__(self, store: StateStore, settings: SettingsStore, parent=None) -> None:
         super().__init__(parent)
@@ -156,6 +162,18 @@ class DownloadManager(QObject):
             return
         task.status = QUEUED
         task.error = ""
+        self._emit_task(task)
+        self.store.save(force=True)
+        self.state_changed.emit()
+
+    def set_task_quality(self, task_id: str, quality: int) -> None:
+        """Re-queue a task parked by QualityChoiceRequired with a new height."""
+        task = self.store.find_task(task_id)
+        if not task:
+            return
+        task.quality = int(quality)
+        task.error = ""
+        task.status = QUEUED
         self._emit_task(task)
         self.store.save(force=True)
         self.state_changed.emit()
@@ -312,6 +330,16 @@ class DownloadManager(QObject):
             if settings.notifications:
                 self.notified.emit("Download complete", task.display_title)
             play_completion(bool(getattr(settings, "play_sound", True)))
+        except QualityChoiceRequired as choice:
+            # The site has no stream at the requested height and the user chose
+            # “ask first”: park the task and let the UI list the heights.
+            task.speed = 0.0
+            task.progress = 0.0
+            task.status = PAUSED
+            task.error = str(choice)
+            self.log_message.emit(f"{task.display_title}: {choice} "
+                                  f"Available: {', '.join(f'{h}p' for h in choice.heights)}")
+            self.quality_choice_required.emit(task.id, list(choice.heights), choice.requested)
         except Exception as exc:  # noqa: BLE001 - surfaced to the UI
             task.speed = 0.0
             if cancel.is_set():
@@ -414,6 +442,23 @@ class DownloadManager(QObject):
             base = f"{task.index:03d} - {safe_name(task.title, 'video')}{quality_tag}.%(ext)s"
         return base
 
+    def _parts_dir(self) -> str:
+        """Scratch folder for fragments — never the download folder.
+
+        A segmented download leaves ``.part`` and ``.part-FragN.part`` files
+        behind while it runs; keeping them in a temp folder leaves the user's
+        download folder holding only finished files.
+        """
+        configured = str(getattr(self.settings.settings, "temp_dir", "") or "")
+        target = (os.path.expandvars(os.path.expanduser(configured)) if configured
+                  else os.path.join(tempfile.gettempdir(), "cbnLoad-parts"))
+        try:
+            os.makedirs(target, exist_ok=True)
+        except OSError as exc:
+            log.warning("could not create the parts folder %s: %s", target, exc)
+            return ""
+        return target
+
     def _run_media(self, task: Task, folder: str, cancel: threading.Event) -> tuple[str, str]:
         settings = self.settings.settings
         ffmpeg_ok = bool(ffmpeg_path(settings.ffmpeg_dir))
@@ -428,6 +473,7 @@ class DownloadManager(QObject):
             cancel=cancel,
             speed_limit_kbps=0,     # global limiter is enforced in the direct engine
             media=MediaOptions.from_settings(settings),
+            temp_dir=self._parts_dir(),
         )
         template = self._template_for(task, quality, audio_only)
 
@@ -459,6 +505,7 @@ class DownloadManager(QObject):
             audio_language=task.audio_language or settings.audio_language,
             outtmpl=template,
             merge_container=str(getattr(settings, "merge_container", "auto") or "auto"),
+            quality_fallback=str(getattr(settings, "quality_fallback", "nearest") or "nearest"),
             on_progress=progress, on_status=status, on_info=got_info,
         )
         if not audio_only:

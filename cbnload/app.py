@@ -15,7 +15,7 @@ from .paths import ASSETS_DIR
 from .settings import SettingsStore
 from .store import StateStore
 from .themes import apply_theme
-from .ui.logo import badge_icon, logo_icon
+from .ui.logo import badge_icon, logo_icon, state_icon
 from .ui.main_window import MainWindow
 
 _WINDOW: MainWindow | None = None
@@ -33,6 +33,10 @@ def _set_windows_app_id() -> None:
 def main(argv: list[str] | None = None) -> int:
     argv = list(sys.argv if argv is None else argv)
     _set_windows_app_id()
+    # Before anything opens a socket: a censoring DNS otherwise reports a
+    # blackhole address for YouTube and the app looks broken on a healthy link.
+    from .dnsfix import install as install_dns_guard
+    install_dns_guard()
 
     QApplication.setAttribute(Qt.AA_UseHighDpiPixmaps, True)
     app = QApplication(argv)
@@ -44,14 +48,18 @@ def main(argv: list[str] | None = None) -> int:
     app.setQuitOnLastWindowClosed(False)
 
     settings_store = SettingsStore()
-    from .i18n import is_persian
+    # Apply the saved language *before* any widget exists; i18n.set_language
+    # also sets the application layout direction, so an English profile never
+    # starts up mirrored like a Persian one.
+    from .i18n import is_persian, set_language
+    set_language(settings_store.settings.language or "fa")
     app.setLayoutDirection(Qt.RightToLeft if is_persian() else Qt.LeftToRight)
     theme = apply_theme(app, settings_store.settings.theme,
                         settings_store.settings.font_family or "")
 
-    # The taskbar icon gets a filled plate: a transparent white mark vanishes
-    # against a light taskbar, while the sidebar keeps the bare logo.
-    app.setWindowIcon(badge_icon(theme))
+    # Taskbar artwork: the purple tile while idle, the blue one while a
+    # download is running (the window swaps it live — see MainWindow).
+    app.setWindowIcon(state_icon(theme))
     icon_file = ASSETS_DIR / "logo.ico"
     if icon_file.exists():
         app.setProperty("brand_icon", str(icon_file))

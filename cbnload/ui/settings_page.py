@@ -12,9 +12,10 @@ from PySide6.QtWidgets import (
     QWidget,
 )
 
+from ..cookies import describe as describe_cookies, resolve as resolve_cookies
 from ..engines import (
-    AUDIO_LANGUAGES, COOKIE_BROWSERS, SUBTITLE_LANGUAGES, js_runtime_status,
-    normalize_language,
+    AUDIO_LANGUAGES, COOKIE_BROWSERS, SUBTITLE_LANGUAGES, cookie_label,
+    js_runtime_status, normalize_language,
 )
 from ..i18n import LANGUAGES, apply_tree, current_language, tr
 from ..logger import log
@@ -126,6 +127,9 @@ class SettingsPage(BasePage):
         if subtitle:
             sub = QLabel(subtitle)
             sub.setProperty("role", "small")
+            # Wrapped, otherwise a long hint sets a huge minimum width and the
+            # settings page can no longer shrink with the window.
+            sub.setWordWrap(True)
             head.addWidget(sub)
         card.body.addLayout(head)
         self.body_layout.addWidget(card)
@@ -226,14 +230,24 @@ class SettingsPage(BasePage):
 
         font.currentIndexChanged.connect(font_changed)
         self._row(card, "Font", font,
-                  "Applies everywhere at once. JetBrains Mono is the default; "
-                  "Persian faces are listed too.")
+                  "Applies everywhere at once. Segoe UI is the default; "
+                  "monospace and Persian faces are listed too.")
 
         background = QComboBox()
         for label, key in (("Aurora (soft colour fields)", "aurora"),
                            ("Waves (drifting bands)", "waves"),
                            ("Grid (moving lattice)", "grid"),
                            ("Orbits (rotating rings)", "orbits"),
+                           ("Stars (breathing sky, shooting stars)", "stars"),
+                           ("Rain (diagonal drizzle)", "rain"),
+                           ("Ripples (expanding rings)", "ripples"),
+                           ("Nebula (drifting clouds)", "nebula"),
+                           ("Snow (slow falling flakes)", "snow"),
+                           ("Bokeh (floating lights)", "bokeh"),
+                           ("Petals (drifting blossoms)", "petals"),
+                           ("Silk (flowing ribbons)", "silk"),
+                           ("Constellation (linked stars)", "constellation"),
+                           ("Haze (rolling fog)", "haze"),
                            ("Off (flat background)", "off")):
             background.addItem(label, key)
         background.setCurrentIndex(max(0, background.findData(self.settings.bg_animation)))
@@ -248,19 +262,90 @@ class SettingsPage(BasePage):
         self._row(card, "Background", background,
                   "Pick the animation behind your pages — or turn it off for speed.")
 
-        self._toggle(card, "Click animations", "ui_animations",
-                     "Buttons dip while pressed. Turn off for a plain, instant feel.",
+        self._toggle(card, "Smooth animations", "ui_animations",
+                     "Buttons settle softly and pages fade in. Turn off for a plain, instant feel.",
                      on_change=lambda value: self.animations_toggled.emit(value))
 
-        grid = QGridLayout()
-        grid.setSpacing(10)
+        card.body.addWidget(divider())
+        theme_head = QHBoxLayout()
+        theme_head.setSpacing(8)
+        theme_title = QLabel("Themes")
+        theme_title.setStyleSheet("font-size: 12px; font-weight: 600;")
+        theme_head.addWidget(theme_title)
+        theme_head.addStretch(1)
+        self._themes_expanded = False
+        self._theme_columns = 0
+        self.theme_toggle = QPushButton("Show all themes")
+        self.theme_toggle.setProperty("variant", "ghost")
+        self.theme_toggle.setCursor(Qt.PointingHandCursor)
+        self.theme_toggle.clicked.connect(self._toggle_theme_gallery)
+        theme_head.addWidget(self.theme_toggle)
+        card.body.addLayout(theme_head)
+
+        self._theme_grid = QGridLayout()
+        self._theme_grid.setSpacing(10)
+        self._theme_headers = {}
+        for shelf in ("Light", "Dark"):
+            head = QLabel(tr(shelf))
+            head.setProperty("role", "small")
+            head.setStyleSheet("font-size: 11px; font-weight: 700;")
+            self._theme_headers[shelf] = head
         self.theme_previews = []
-        for position, key in enumerate(THEME_ORDER):
+        for key in THEME_ORDER:
             preview = ThemePreview(THEMES[key], key == self.settings.theme)
             preview.clicked.connect(self._choose_theme)
-            grid.addWidget(preview, position // 5, position % 5)
             self.theme_previews.append(preview)
-        card.body.addLayout(grid)
+        card.body.addLayout(self._theme_grid)
+        self._refresh_theme_gallery(force=True)
+
+    def _toggle_theme_gallery(self) -> None:
+        self._themes_expanded = not self._themes_expanded
+        self._refresh_theme_gallery(force=True)
+
+    def _gallery_columns(self) -> int:
+        width = self.scroll.viewport().width() if hasattr(self, "scroll") else self.width()
+        return max(2, min(5, max(260, width - 90) // 132))
+
+    def _refresh_theme_gallery(self, force: bool = False) -> None:
+        """Two shelves — light palettes, then dark ones. Five cards until expanded."""
+        if not hasattr(self, "_theme_grid"):
+            return
+        columns = self._gallery_columns()
+        if not force and columns == self._theme_columns:
+            return
+        self._theme_columns = columns
+        limit = None if self._themes_expanded else 5
+        for widget in self.theme_previews + list(self._theme_headers.values()):
+            self._theme_grid.removeWidget(widget)
+            widget.setVisible(False)
+
+        shelves = (("Light", [p for p in self.theme_previews if p.theme_data.light]),
+                   ("Dark", [p for p in self.theme_previews if not p.theme_data.light]))
+        row = 0
+        shown = 0
+        for shelf_name, previews in shelves:
+            if not previews or (limit is not None and shown >= limit):
+                continue
+            head = self._theme_headers[shelf_name]
+            self._theme_grid.addWidget(head, row, 0, 1, columns)
+            head.setVisible(True)
+            row += 1
+            placed = 0
+            for preview in previews:
+                if limit is not None and shown >= limit:
+                    break
+                self._theme_grid.addWidget(preview, row + placed // columns,
+                                           placed % columns)
+                preview.setVisible(True)
+                placed += 1
+                shown += 1
+            row += max(1, (placed + columns - 1) // columns)
+        self.theme_toggle.setText(
+            tr("Show fewer themes") if self._themes_expanded else tr("Show all themes"))
+
+    def resizeEvent(self, event) -> None:  # noqa: N802
+        super().resizeEvent(event)
+        self._refresh_theme_gallery()
 
     def _choose_theme(self, key: str) -> None:
         self.settings.theme = key
@@ -279,7 +364,7 @@ class SettingsPage(BasePage):
         card = self._card("Downloads", "Where files land and how media is chosen.")
 
         holder = QWidget()
-        holder.setMinimumWidth(380)
+        holder.setMinimumWidth(260)
         row = QHBoxLayout(holder)
         row.setContentsMargins(0, 0, 0, 0)
         row.setSpacing(6)
@@ -300,6 +385,18 @@ class SettingsPage(BasePage):
         quality.currentIndexChanged.connect(
             lambda i: self._set("default_quality", quality.itemData(i)))
         self._row(card, "Default quality", quality)
+
+        missing = QComboBox()
+        for label, key in (("Download the closest quality", "nearest"),
+                           ("Ask me — list the available qualities", "ask")):
+            missing.addItem(label, key)
+        missing.setCurrentIndex(max(0, missing.findData(
+            self.settings.quality_fallback or "nearest")))
+        missing.currentIndexChanged.connect(
+            lambda _i: self._set("quality_fallback", missing.currentData() or "nearest"))
+        self._row(card, "When the chosen quality is missing", missing,
+                  "A 480p request on a video that only has 560p either lands on "
+                  "560p, or asks you first.")
 
         subs = QComboBox()
         for caption, code in SUBTITLE_LANGUAGES:
@@ -368,15 +465,39 @@ class SettingsPage(BasePage):
             "Sign-in cookies and the JavaScript runtime the extractor needs.",
         )
         cookies = QComboBox()
-        cookies.addItems(COOKIE_BROWSERS)
-        cookies.setCurrentText(self.settings.cookies_browser)
-        cookies.currentTextChanged.connect(lambda text: self._set("cookies_browser", text))
+        for key in COOKIE_BROWSERS:
+            cookies.addItem(cookie_label(key), key)
+        cookies.setCurrentIndex(max(0, cookies.findData(self.settings.cookies_browser)))
+        cookies.currentIndexChanged.connect(
+            lambda _i: self._set("cookies_browser", cookies.currentData() or "Auto"))
         self._row(card, "Cookies from browser", cookies,
-                  "Pick the browser you are logged into YouTube with. Cookies are read "
-                  "locally and never uploaded.")
+                  "Pick the browser you are logged into YouTube with — Zen is "
+                  "supported too. Auto reads the profile with a live YouTube "
+                  "session. Cookies are read locally and never uploaded.")
+
+        cookie_row = QWidget()
+        cookie_row.setMinimumWidth(240)
+        cookie_layout = QHBoxLayout(cookie_row)
+        cookie_layout.setContentsMargins(0, 0, 0, 0)
+        cookie_layout.setSpacing(8)
+        self.cookie_status = QLabel("")
+        self.cookie_status.setProperty("role", "small")
+        self.cookie_status.setWordWrap(True)
+        find_cookies = QPushButton("Find cookies")
+        find_cookies.clicked.connect(self._find_cookies)
+        sign_in = QPushButton("Sign in…")
+        sign_in.setProperty("variant", "ghost")
+        sign_in.setToolTip("Opens YouTube in your browser so you can sign in; "
+                           "then press “Find cookies”.")
+        sign_in.clicked.connect(self._open_youtube)
+        cookie_layout.addWidget(self.cookie_status, 1)
+        cookie_layout.addWidget(sign_in)
+        cookie_layout.addWidget(find_cookies)
+        card.body.addWidget(cookie_row)
+        self._refresh_cookie_status()
 
         holder = QWidget()
-        holder.setMinimumWidth(380)
+        holder.setMinimumWidth(260)
         row = QHBoxLayout(holder)
         row.setContentsMargins(0, 0, 0, 0)
         row.setSpacing(6)
@@ -411,6 +532,35 @@ class SettingsPage(BasePage):
         self._row(card, "JavaScript runtime", runtime_row,
                   "Deno or Node lets yt-dlp unlock every YouTube format.")
         self._refresh_runtime_status()
+
+    def _open_youtube(self) -> None:
+        from PySide6.QtGui import QDesktopServices
+        from PySide6.QtCore import QUrl
+        QDesktopServices.openUrl(QUrl("https://www.youtube.com/"))
+
+    def _find_cookies(self) -> None:
+        path, message = resolve_cookies(self.settings.cookies_browser or "Auto")
+        log.info("cookie lookup (%s): %s", self.settings.cookies_browser, message)
+        if path:
+            self.cookie_status.setText("● " + message)
+            self.cookie_status.setStyleSheet(
+                f"color: {self.theme.success}; font-size: 11px;")
+        else:
+            self.cookie_status.setText("● " + message)
+            self.cookie_status.setStyleSheet(
+                f"color: {self.theme.warning}; font-size: 11px;")
+
+    def _refresh_cookie_status(self) -> None:
+        installed = describe_cookies()
+        if not hasattr(self, "cookie_status"):
+            return
+        if not installed:
+            self.cookie_status.setText(
+                "● No Firefox-family profile found on this machine.")
+        else:
+            self.cookie_status.setText("● " + tr("Found") + ": " + installed)
+        self.cookie_status.setStyleSheet(
+            f"color: {self.theme.muted}; font-size: 11px;")
 
     def _pick_cookies(self) -> None:
         path, _ = QFileDialog.getOpenFileName(
@@ -454,7 +604,7 @@ class SettingsPage(BasePage):
         self.speed_spin.setEnabled(self.settings.speed_limit_kbps > 0)
 
         holder = QWidget()
-        holder.setMinimumWidth(280)
+        holder.setMinimumWidth(220)
         row = QHBoxLayout(holder)
         row.setContentsMargins(0, 0, 0, 0)
         row.setSpacing(8)
@@ -516,7 +666,7 @@ class SettingsPage(BasePage):
                   "client already reference — nothing to retype.")
 
         host_row = QWidget()
-        host_row.setMinimumWidth(340)
+        host_row.setMinimumWidth(240)
         host_layout = QHBoxLayout(host_row)
         host_layout.setContentsMargins(0, 0, 0, 0)
         host_layout.setSpacing(8)
@@ -534,7 +684,7 @@ class SettingsPage(BasePage):
         self._row(card, "Host and port", host_row)
 
         auth_row = QWidget()
-        auth_row.setMinimumWidth(400)
+        auth_row.setMinimumWidth(280)
         auth_layout = QHBoxLayout(auth_row)
         auth_layout.setContentsMargins(0, 0, 0, 0)
         auth_layout.setSpacing(8)
@@ -635,7 +785,7 @@ class SettingsPage(BasePage):
     def _build_tools(self) -> None:
         card = self._card("Tools", "FFmpeg powers merging, audio extraction and integrity checks.")
         holder = QWidget()
-        holder.setMinimumWidth(380)
+        holder.setMinimumWidth(260)
         row = QHBoxLayout(holder)
         row.setContentsMargins(0, 0, 0, 0)
         row.setSpacing(6)
@@ -648,6 +798,7 @@ class SettingsPage(BasePage):
         self._row(card, "FFmpeg folder", holder)
         self.ffmpeg_status = QLabel("")
         self.ffmpeg_status.setProperty("role", "small")
+        self.ffmpeg_status.setWordWrap(True)
         card.body.addWidget(self.ffmpeg_status)
         self._update_ffmpeg_status()
 
@@ -664,7 +815,10 @@ class SettingsPage(BasePage):
         ff = ffmpeg_path(self.settings.ffmpeg_dir)
         probe = ffprobe_path(self.settings.ffmpeg_dir)
         if ff and probe:
-            self.ffmpeg_status.setText(f"● {tr('FFmpeg ready')} · {os.path.dirname(ff)}")
+            # A Windows path has no spaces to wrap on, so showing it inline
+            # would force the whole settings page wider than the window.
+            self.ffmpeg_status.setText(f"● {tr('FFmpeg ready')}")
+            self.ffmpeg_status.setToolTip(os.path.dirname(ff))
             self.ffmpeg_status.setStyleSheet(f"color: {self.theme.success}; font-size: 11px;")
         elif ff:
             self.ffmpeg_status.setText("● " + tr("FFmpeg found, ffprobe missing — integrity checks disabled."))
@@ -685,6 +839,7 @@ class SettingsPage(BasePage):
         super().refresh_theme(theme)
         self._update_ffmpeg_status()
         self._refresh_runtime_status()
+        self._refresh_cookie_status()
         for preview in getattr(self, "theme_previews", []):
             t = preview.theme_data
             selected = t.key == self.settings.theme

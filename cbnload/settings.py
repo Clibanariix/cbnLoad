@@ -59,19 +59,26 @@ class Settings:
     save_description: bool = False
     save_metadata: bool = False
     default_quality: int = 1080
+    # What to do when the site has no stream at the chosen height.
+    # nearest: download the closest height · ask: pause and list the heights
+    quality_fallback: str = "nearest"
     audio_only: bool = False
     subtitles: str = "off"             # see engines.SUBTITLE_LANGUAGES
     audio_language: str = "original"   # original | off | <language code>
-    font_family: str = "JetBrains Mono"
-    bg_animation: str = "aurora"       # aurora | waves | grid | orbits | off
-    ui_animations: bool = True         # click / press feedback
+    font_family: str = "Segoe UI"
+    # aurora | waves | grid | orbits | stars | rain | ripples | nebula | snow |
+    # bokeh | petals | silk | constellation | haze | off
+    bg_animation: str = "aurora"
+    ui_animations: bool = True         # click / press / page-transition feedback
     filename_template: str = "quality"  # plain | quality | uploader
     merge_container: str = "auto"      # auto | mp4 | mkv
     playlist_folder: bool = True
     max_playlist_items: int = 500
 
     # Media extractor (YouTube and friends)
-    cookies_browser: str = "Off"       # Off | Chrome | Edge | Firefox | …
+    # Auto scans every Firefox-family profile (Zen, Firefox, LibreWolf…) and
+    # uses the one with a live YouTube session.
+    cookies_browser: str = "Auto"      # Auto | Off | Chrome | Edge | Firefox | Zen | …
     cookies_file: str = ""             # optional Netscape cookies.txt
     js_runtime: str = "auto"           # auto | off
     impersonate: bool = True           # uses curl-cffi when installed
@@ -89,6 +96,7 @@ class Settings:
     ffmpeg_dir: str = ""
 
     # Internal
+    config_version: int = 4
     window_geometry: str = ""
     last_page: str = "home"
 
@@ -108,6 +116,10 @@ class Settings:
     @classmethod
     def from_dict(cls, raw: Dict[str, Any]) -> "Settings":
         inst = cls()
+        try:
+            raw_version = int((raw or {}).get("config_version", 0) or 0)
+        except (TypeError, ValueError):
+            raw_version = 0
         known = {f.name for f in fields(cls) if not f.name.startswith("_")}
         for key, value in (raw or {}).items():
             if key not in known:
@@ -136,6 +148,12 @@ class Settings:
                     setattr(inst, key, value)
                 except Exception:
                     pass
+        # v4: the shipped typeface moved from the monospace default to a
+        # normal UI face. Only untouched profiles are migrated — a font the
+        # user picked on purpose stays put.
+        if raw_version < 4 and inst.font_family in ("", "JetBrains Mono"):
+            inst.font_family = "Segoe UI"
+        inst.config_version = 4
         return inst
 
     def proxy_list(self) -> Dict[str, str] | None:

@@ -2,14 +2,17 @@
 from __future__ import annotations
 
 import math
+import random
+import time
 from typing import Optional
 
 from PySide6.QtCore import (
-    Property, QEasingCurve, QObject, QPoint, QPropertyAnimation, QRectF, QSize,
-    Qt, QTimer, Signal,
+    Property, QEasingCurve, QObject, QPoint, QPointF, QPropertyAnimation, QRectF,
+    QSize, Qt, QTimer, Signal,
 )
 from PySide6.QtGui import (
-    QColor, QFont, QLinearGradient, QPainter, QPainterPath, QPen, QRadialGradient,
+    QBrush, QColor, QFont, QLinearGradient, QPainter, QPainterPath, QPen,
+    QRadialGradient,
 )
 from PySide6.QtWidgets import (
     QApplication, QFrame, QGraphicsDropShadowEffect, QHBoxLayout, QLabel,
@@ -162,13 +165,20 @@ class ToggleSwitch(QWidget):
 class AuroraRoot(QWidget):
     """Window backdrop: a drifting scene instead of a flat fill.
 
-    Five looks share one paint loop, picked in Settings under *Background*:
+    Every look shares one paint loop, picked in Settings under *Background*:
     ``aurora`` (soft colour fields), ``waves`` (sine bands), ``grid`` (a slowly
-    drifting lattice), ``orbits`` (rotating rings) and ``off`` (flat fill, no
-    painting cost). Animation stops whenever the window is hidden.
+    drifting lattice), ``orbits`` (rotating rings), ``stars`` (a breathing sky
+    with the odd shooting star), ``rain`` (diagonal drizzle), ``ripples``
+    (expanding rings), ``nebula`` (drifting clouds), ``snow`` (slow flakes),
+    ``bokeh`` (floating lights), ``petals`` (drifting blossoms), ``silk``
+    (flowing ribbons), ``constellation`` (linked stars) and ``haze`` (rolling
+    fog) plus ``off`` (flat fill, no painting cost).
+    Animation stops whenever the window is hidden.
     """
 
-    STYLES = ("aurora", "waves", "grid", "orbits", "off")
+    STYLES = ("aurora", "waves", "grid", "orbits", "stars", "rain",
+              "ripples", "nebula", "snow", "bokeh", "petals", "silk",
+              "constellation", "haze", "off")
 
     def __init__(self, theme: Theme, parent: Optional[QWidget] = None,
                  style: str = "aurora") -> None:
@@ -177,6 +187,20 @@ class AuroraRoot(QWidget):
         self._theme = theme
         self._style = style if style in self.STYLES else "aurora"
         self._phase = 0.0
+        # Fixed seeds: the scene must look identical between repaints, not
+        # flicker as new random particles appear every frame.
+        rng = random.Random(7)
+        self._dust = [(rng.random(), rng.random(), rng.random() * 6.28,
+                       rng.uniform(0.6, 2.2)) for _ in range(90)]
+        self._drops = [(rng.random(), rng.random(), rng.uniform(0.35, 1.0))
+                       for _ in range(70)]
+        # Big, soft, slowly drifting discs for the bokeh look.
+        self._lights = [(rng.random(), rng.random(), rng.uniform(16, 54),
+                         rng.random() * 6.28, rng.uniform(0.25, 0.7))
+                        for _ in range(16)]
+        self._shooters: list = []
+        self._sky_rng = random.Random(11)
+        self._next_shoot = time.monotonic() + 2.5
         self._timer = QTimer(self)
         self._timer.setInterval(60)
         self._timer.timeout.connect(self._tick)
@@ -198,8 +222,31 @@ class AuroraRoot(QWidget):
         return self._style
 
     def _tick(self) -> None:
+        # Slow on purpose: a calm sky, not a screensaver.
         self._phase = (self._phase + 0.012) % (2 * math.pi)
+        if self._style == "stars":
+            self._spawn_shooter()
         self.update()
+
+    # --------------------------------------------------------------- shooting
+    def _spawn_shooter(self) -> None:
+        now = time.monotonic()
+        if now < self._next_shoot or len(self._shooters) >= 2:
+            return
+        self._next_shoot = now + self._sky_rng.uniform(4.5, 11.0)
+        width = max(1, self.width())
+        height = max(1, self.height())
+        speed = self._sky_rng.uniform(0.30, 0.46) * max(width, height)
+        angle = math.radians(self._sky_rng.uniform(20, 38))
+        self._shooters.append({
+            "x": self._sky_rng.uniform(0.04, 0.70) * width,
+            "y": self._sky_rng.uniform(0.02, 0.32) * height,
+            "vx": math.cos(angle) * speed,
+            "vy": math.sin(angle) * speed,
+            "born": now,
+            "life": self._sky_rng.uniform(1.1, 1.9),
+            "length": self._sky_rng.uniform(70.0, 150.0),
+        })
 
     def showEvent(self, event) -> None:  # noqa: N802
         super().showEvent(event)
@@ -308,6 +355,285 @@ class AuroraRoot(QWidget):
             row += 1
         painter.setBrush(Qt.NoBrush)
 
+    def _paint_stars(self, painter: QPainter, width: int, height: int) -> None:
+        theme = self._theme
+        self._glow(painter, width * 0.5, height * 0.3,
+                   max(width, height) * 0.55, theme.accent,
+                   20 if theme.light else 36)
+        painter.setPen(Qt.NoPen)
+        base_alpha = 26 if theme.light else 46
+        span = 150 if theme.light else 200
+        for x, y, offset, size in self._dust:
+            # Two slow waves — a long breath plus a faint shimmer — so the sky
+            # brightens and dims instead of strobing.
+            breathe = 0.5 + 0.5 * math.sin(self._phase * 0.55 + offset)
+            shimmer = 0.5 + 0.5 * math.sin(self._phase * 1.6 + offset * 2.7)
+            level = 0.74 * breathe + 0.26 * shimmer
+            colour = QColor(theme.text if not theme.light else theme.accent_hover)
+            colour.setAlpha(int(base_alpha + span * level))
+            painter.setBrush(colour)
+            radius = size * (0.45 + 0.75 * level)
+            painter.drawEllipse(QRectF(x * width - radius, y * height - radius,
+                                       radius * 2, radius * 2))
+        painter.setBrush(Qt.NoBrush)
+        self._paint_shooters(painter)
+
+    def _paint_shooters(self, painter: QPainter) -> None:
+        """A handful of slow shooting stars, never a meteor shower."""
+        if not self._shooters:
+            return
+        now = time.monotonic()
+        alive: list = []
+        for star in self._shooters:
+            progress = (now - star["born"]) / star["life"]
+            if progress >= 1.0:
+                continue
+            alive.append(star)
+            travelled = now - star["born"]
+            head_x = star["x"] + star["vx"] * travelled
+            head_y = star["y"] + star["vy"] * travelled
+            speed = math.hypot(star["vx"], star["vy"]) or 1.0
+            tail_x = head_x - star["vx"] / speed * star["length"]
+            tail_y = head_y - star["vy"] / speed * star["length"]
+            fade = max(0.0, math.sin(math.pi * progress)) ** 0.7
+            if fade <= 0.02:
+                continue
+            head = QColor(self._theme.accent_hover)
+            head.setAlpha(int(215 * fade))
+            tail = QColor(self._theme.accent)
+            tail.setAlpha(0)
+            gradient = QLinearGradient(tail_x, tail_y, head_x, head_y)
+            gradient.setColorAt(0.0, tail)
+            gradient.setColorAt(1.0, head)
+            painter.setPen(QPen(QBrush(gradient), 2.0, Qt.SolidLine, Qt.RoundCap))
+            painter.drawLine(QPointF(tail_x, tail_y), QPointF(head_x, head_y))
+            painter.setPen(Qt.NoPen)
+            painter.setBrush(head)
+            painter.drawEllipse(QRectF(head_x - 2.2, head_y - 2.2, 4.4, 4.4))
+        painter.setBrush(Qt.NoBrush)
+        self._shooters = alive
+
+    def _paint_rain(self, painter: QPainter, width: int, height: int) -> None:
+        theme = self._theme
+        self._glow(painter, width * 0.2, height * 0.1,
+                   max(width, height) * 0.5, theme.accent_hover,
+                   20 if theme.light else 34)
+        colour = QColor(theme.accent)
+        colour.setAlpha(48 if theme.light else 86)
+        painter.setPen(QPen(colour, 1.4))
+        span = height + 120.0
+        for x, y, speed in self._drops:
+            travel = (y + self._phase * 0.9 * speed) % 1.0
+            start_x = x * width
+            start_y = travel * span - 60.0
+            length = 18.0 + speed * 26.0
+            painter.drawLine(int(start_x), int(start_y),
+                             int(start_x - length * 0.4), int(start_y + length))
+
+    def _paint_ripples(self, painter: QPainter, width: int, height: int) -> None:
+        theme = self._theme
+        cx, cy = width * 0.5, height * 0.52
+        self._glow(painter, cx, cy, max(width, height) * 0.5, theme.accent,
+                   20 if theme.light else 38)
+        base = min(width, height)
+        for index in range(4):
+            progress = (self._phase / (2 * math.pi) + index * 0.25) % 1.0
+            radius = base * (0.08 + 0.55 * progress)
+            fade = int((1.0 - progress) * (70 if theme.light else 120))
+            if fade <= 0:
+                continue
+            colour = QColor(theme.accent_hover if index % 2 else theme.accent)
+            colour.setAlpha(fade)
+            painter.setPen(QPen(colour, 1.6))
+            painter.drawEllipse(QRectF(cx - radius, cy - radius, radius * 2, radius * 2))
+        painter.setPen(Qt.NoPen)
+        core = QColor(theme.accent)
+        core.setAlpha(150 if theme.light else 210)
+        painter.setBrush(core)
+        pulse = 3.0 + 1.8 * math.sin(self._phase * 1.8)
+        painter.drawEllipse(QRectF(cx - pulse, cy - pulse, pulse * 2, pulse * 2))
+        painter.setBrush(Qt.NoBrush)
+
+    def _paint_nebula(self, painter: QPainter, width: int, height: int) -> None:
+        """Three huge, slow colour clouds with a breath of dust."""
+        theme = self._theme
+        alpha = 24 if theme.light else 42
+        blobs = (
+            (theme.accent, 0.0, 0.58),
+            (theme.accent_hover, 2.1, 0.46),
+            (theme.success, 4.2, 0.34),
+        )
+        for colour, offset, scale in blobs:
+            cx = width * (0.5 + 0.30 * math.sin(self._phase * 0.45 + offset))
+            cy = height * (0.5 + 0.24 * math.cos(self._phase * 0.33 + offset * 1.7))
+            radius = max(width, height) * scale
+            inner = QColor(colour)
+            inner.setAlpha(alpha)
+            outer = QColor(colour)
+            outer.setAlpha(0)
+            gradient = QRadialGradient(cx, cy, radius)
+            gradient.setColorAt(0.0, inner)
+            gradient.setColorAt(0.45, QColor(inner.red(), inner.green(), inner.blue(),
+                                             alpha // 2))
+            gradient.setColorAt(1.0, outer)
+            painter.fillRect(self.rect(), gradient)
+
+        painter.setPen(Qt.NoPen)
+        dust = QColor(theme.text if not theme.light else theme.accent_hover)
+        for x, y, offset, size in self._dust[:52]:
+            level = 0.5 + 0.5 * math.sin(self._phase * 0.5 + offset)
+            dust.setAlpha(int((16 if theme.light else 32) + 72 * level))
+            painter.setBrush(dust)
+            radius = size * 0.8
+            painter.drawEllipse(QRectF(x * width - radius, y * height - radius,
+                                       radius * 2, radius * 2))
+        painter.setBrush(Qt.NoBrush)
+
+    def _paint_snow(self, painter: QPainter, width: int, height: int) -> None:
+        """Slow flakes with a little sway — quiet, never busy."""
+        theme = self._theme
+        self._glow(painter, width * 0.5, height * 0.15,
+                   max(width, height) * 0.5, theme.accent_hover,
+                   18 if theme.light else 30)
+        painter.setPen(Qt.NoPen)
+        colour = QColor(theme.text if not theme.light else theme.accent_hover)
+        span = height + 40.0
+        for x, y, speed in self._drops:
+            travel = (y + self._phase * 0.22 * speed) % 1.0
+            sway = math.sin(self._phase * 1.1 + y * 9.4) * (10 + 14 * speed)
+            px = x * width + sway
+            py = travel * span - 20.0
+            radius = 0.9 + 1.9 * speed
+            colour.setAlpha(int((64 if theme.light else 104) * (0.5 + 0.5 * speed)))
+            painter.setBrush(colour)
+            painter.drawEllipse(QRectF(px - radius, py - radius, radius * 2, radius * 2))
+        painter.setBrush(Qt.NoBrush)
+
+    def _paint_bokeh(self, painter: QPainter, width: int, height: int) -> None:
+        """Big soft discs floating upward, fading in and out."""
+        theme = self._theme
+        self._glow(painter, width * 0.35, height * 0.7,
+                   max(width, height) * 0.5, theme.accent,
+                   20 if theme.light else 34)
+        span = height + 140.0
+        for x, y, radius, offset, speed in self._lights:
+            travel = (y - self._phase * 0.045 * speed) % 1.0
+            px = x * width + math.sin(self._phase * 0.5 + offset) * 24
+            py = travel * span - 70.0
+            pulse = 0.5 + 0.5 * math.sin(self._phase * 0.7 + offset)
+            fill = QColor(theme.accent if offset > 3 else theme.accent_hover)
+            fill.setAlpha(int((14 if theme.light else 24) * (0.35 + 0.65 * pulse)))
+            ring = QColor(fill)
+            ring.setAlpha(min(255, int((52 if theme.light else 82) * (0.35 + 0.65 * pulse))))
+            painter.setPen(QPen(ring, 1.2))
+            painter.setBrush(fill)
+            painter.drawEllipse(QRectF(px - radius, py - radius, radius * 2, radius * 2))
+        painter.setPen(Qt.NoPen)
+        painter.setBrush(Qt.NoBrush)
+
+    def _paint_petals(self, painter: QPainter, width: int, height: int) -> None:
+        """Soft blossoms drifting down with a slow spin."""
+        theme = self._theme
+        self._glow(painter, width * 0.7, height * 0.2,
+                   max(width, height) * 0.45, theme.accent,
+                   18 if theme.light else 30)
+        span = height + 80.0
+        painter.setPen(Qt.NoPen)
+        for index, (x, y, speed) in enumerate(self._drops):
+            travel = (y + self._phase * 0.16 * speed) % 1.0
+            px = x * width + math.sin(self._phase * 0.9 + index) * (14 + 18 * speed)
+            py = travel * span - 40.0
+            painter.save()
+            painter.translate(px, py)
+            painter.rotate((self._phase * 52 + index * 37) % 360)
+            colour = QColor(theme.accent if index % 3 else theme.accent_hover)
+            colour.setAlpha(int((38 if theme.light else 64) * (0.45 + 0.55 * speed)))
+            painter.setBrush(colour)
+            painter.drawEllipse(QRectF(-2.6, -6.5, 5.2, 13.0))
+            painter.restore()
+        painter.setBrush(Qt.NoBrush)
+
+    def _paint_silk(self, painter: QPainter, width: int, height: int) -> None:
+        """Wide, slow ribbons of light running top to bottom."""
+        theme = self._theme
+        self._glow(painter, width * 0.5, height * 0.18,
+                   max(width, height) * 0.55, theme.accent_hover,
+                   22 if theme.light else 36)
+        bands = 6
+        for index in range(bands):
+            colour = QColor(theme.accent if index % 2 == 0 else theme.accent_hover)
+            colour.setAlpha(18 if theme.light else 32)
+            painter.setPen(QPen(colour, max(9.0, width / 95.0),
+                                Qt.SolidLine, Qt.RoundCap))
+            x_base = width * (0.08 + 0.16 * index)
+            amplitude = width * (0.035 + 0.008 * index)
+            path = QPainterPath()
+            y = -20.0
+            first = True
+            while y <= height + 20:
+                x = x_base + math.sin(
+                    y / max(1.0, height) * math.pi * 2.2
+                    + self._phase * (0.6 + index * 0.12) + index
+                ) * amplitude
+                if first:
+                    path.moveTo(x, y)
+                    first = False
+                else:
+                    path.lineTo(x, y)
+                y += 18.0
+            painter.drawPath(path)
+
+    def _paint_constellation(self, painter: QPainter, width: int, height: int) -> None:
+        """A quiet star map: nearby points joined by faint lines."""
+        theme = self._theme
+        self._glow(painter, width * 0.5, height * 0.35,
+                   max(width, height) * 0.55, theme.accent,
+                   18 if theme.light else 32)
+        points = []
+        for x, y, offset, size in self._dust[:42]:
+            px = (x + math.sin(self._phase * 0.6 + offset) * 0.008) * width
+            py = (y + math.cos(self._phase * 0.5 + offset * 1.3) * 0.008) * height
+            points.append((px, py, offset, size))
+        line = QColor(theme.accent)
+        line.setAlpha(34 if theme.light else 58)
+        painter.setPen(QPen(line, 1.0))
+        limit = min(width, height) * 0.20
+        for i, (ax, ay, _ao, _as) in enumerate(points):
+            for bx, by, _bo, _bs in points[i + 1:]:
+                dx, dy = bx - ax, by - ay
+                if dx * dx + dy * dy <= limit * limit:
+                    painter.drawLine(QPointF(ax, ay), QPointF(bx, by))
+        painter.setPen(Qt.NoPen)
+        for px, py, offset, size in points:
+            level = 0.5 + 0.5 * math.sin(self._phase * 1.1 + offset * 2.2)
+            star = QColor(theme.text if not theme.light else theme.accent_hover)
+            star.setAlpha(int((44 if theme.light else 70) + 110 * level))
+            painter.setBrush(star)
+            radius = size * (0.55 + 0.55 * level)
+            painter.drawEllipse(QRectF(px - radius, py - radius,
+                                       radius * 2, radius * 2))
+        painter.setBrush(Qt.NoBrush)
+
+    def _paint_haze(self, painter: QPainter, width: int, height: int) -> None:
+        """Layered fog rolling across the window at different speeds."""
+        theme = self._theme
+        for index in range(4):
+            colour = QColor(theme.accent if index % 2 == 0 else theme.accent_hover)
+            travel = (self._phase * 0.09 * (1 + index * 0.3) + index * 0.27) % 1.0
+            cy = travel * height
+            band = height * 0.34
+            top = cy - band
+            alpha = 20 if theme.light else 32
+            inner = QColor(colour)
+            inner.setAlpha(alpha)
+            clear = QColor(colour)
+            clear.setAlpha(0)
+            gradient = QLinearGradient(0, top, 0, cy + band)
+            gradient.setColorAt(0.0, clear)
+            gradient.setColorAt(0.5, inner)
+            gradient.setColorAt(1.0, clear)
+            painter.fillRect(QRectF(0, top, width, band * 2), gradient)
+
     def _paint_orbits(self, painter: QPainter, width: int, height: int) -> None:
         theme = self._theme
         cx, cy = width * 0.5, height * 0.42
@@ -340,6 +666,16 @@ class AuroraRoot(QWidget):
             "waves": self._paint_waves,
             "grid": self._paint_grid,
             "orbits": self._paint_orbits,
+            "stars": self._paint_stars,
+            "rain": self._paint_rain,
+            "ripples": self._paint_ripples,
+            "nebula": self._paint_nebula,
+            "snow": self._paint_snow,
+            "bokeh": self._paint_bokeh,
+            "petals": self._paint_petals,
+            "silk": self._paint_silk,
+            "constellation": self._paint_constellation,
+            "haze": self._paint_haze,
         }.get(self._style)
         if painter_fn is not None:
             painter_fn(painter, width, height)
@@ -374,12 +710,16 @@ class PressAnimator(QObject):
                     effect.setOpacity(1.0)
                     obj.setGraphicsEffect(effect)
                     self._effects[id(obj)] = effect
-                target = 0.62 if event.type() == QEvent.MouseButtonPress else 1.0
+                pressed = event.type() == QEvent.MouseButtonPress
+                target = 0.72 if pressed else 1.0
                 anim = QPropertyAnimation(effect, b"opacity", self)
-                anim.setDuration(90)
+                # Press quick and soft, release slower so it settles calmly
+                # instead of snapping back.
+                anim.setDuration(110 if pressed else 240)
                 anim.setStartValue(effect.opacity())
                 anim.setEndValue(target)
-                anim.setEasingCurve(QEasingCurve.OutQuad)
+                anim.setEasingCurve(QEasingCurve.OutQuad if pressed
+                                    else QEasingCurve.OutCubic)
                 anim.start()
                 self._anims.append(anim)
                 if len(self._anims) > 24:

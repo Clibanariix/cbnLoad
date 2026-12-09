@@ -11,3 +11,9 @@ dist/
 *.part
 *.ytdl
 .pytest_cache/
+
+# local PyInstaller output and the installed app
+/_internal/
+/cbnLoad.exe
+/uninstall.exe
+/install.json

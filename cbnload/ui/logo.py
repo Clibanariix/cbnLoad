@@ -136,6 +136,42 @@ def badge_pixmap(size: int = 64, theme: Theme | None = None,
     return pixmap
 
 
+_STATE_CACHE: dict[tuple[str, int], "QPixmap"] = {}
+
+
+def state_pixmap(size: int = 64, busy: bool = False) -> "QPixmap | None":
+    """The shipped artwork: purple tile when idle, blue progress tile when busy."""
+    from ..paths import asset
+    key = ("busy" if busy else "idle", int(size))
+    cached = _STATE_CACHE.get(key)
+    if cached is not None and not cached.isNull():
+        return cached
+    path = asset("logo_busy.png" if busy else "logo_idle.png")
+    if not path:
+        return None
+    source = QPixmap(path)
+    if source.isNull():
+        return None
+    ratio = 2.0
+    scaled = source.scaled(int(size * ratio), int(size * ratio),
+                           Qt.KeepAspectRatio, Qt.SmoothTransformation)
+    scaled.setDevicePixelRatio(ratio)
+    _STATE_CACHE[key] = scaled
+    return scaled
+
+
+def state_icon(theme: Theme, busy: bool = False) -> QIcon:
+    """Window/taskbar/tray icon that swaps while downloads are running."""
+    icon = QIcon()
+    for size in (16, 20, 24, 32, 48, 64, 128, 256):
+        pixmap = state_pixmap(size, busy)
+        if pixmap is not None and not pixmap.isNull():
+            icon.addPixmap(pixmap)
+    if not icon.availableSizes():
+        return badge_icon(theme)
+    return icon
+
+
 def badge_icon(theme: Theme) -> QIcon:
     """Multi-resolution badge icon for the window and the tray."""
     icon = QIcon()

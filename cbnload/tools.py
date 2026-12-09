@@ -91,7 +91,14 @@ def verify_media(path: str, require_audio: bool = True, deep: bool = False,
     except (OSError, subprocess.TimeoutExpired) as exc:
         return False, f"Could not run ffprobe: {exc}"
     if result.returncode != 0:
-        return False, "Container check failed: " + (result.stderr or "ffprobe error").strip()[:300]
+        raw = (result.stderr or "ffprobe error").strip()
+        lowered = raw.lower()
+        if "moov atom not found" in lowered or "invalid data found" in lowered:
+            return False, ("The downloaded media is incomplete or unreadable (no "
+                           "container header). The site's segmented stream broke "
+                           "while it was being stitched together — retry, and pick "
+                           "a different quality if it repeats.")
+        return False, "Container check failed: " + raw[:300]
     try:
         data = json.loads(result.stdout or "{}")
     except json.JSONDecodeError:

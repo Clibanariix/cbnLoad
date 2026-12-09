@@ -1,4 +1,4 @@
-"""Theme manager: ten curated palettes compiled into one stylesheet.
+"""Theme manager: forty curated palettes compiled into one stylesheet.
 
 Changing the theme re-generates the QSS and re-polishes every widget, so the
 whole window (dialogs included, the logo and progress gradients) switches live
@@ -244,20 +244,229 @@ THEMES: Dict[str, Theme] = {
         success="#15803d", warning="#b45309", danger="#be123c",
         sidebar_text="#4c6b5f",
     ),
+    # 21 ── the longest night
+    "yalda": Theme(
+        key="yalda", name="شبِ یلدا", subtitle="نیلیِ انار · Dark",
+        light=False,
+        bg="#0b0718", sidebar="#080413", surface="#141024", surface_alt="#1e1833",
+        border="#2e2547", text="#f2ecff", muted="#a49ac0",
+        accent="#ef4444", accent_hover="#fb7185", accent_text="#1a0508",
+        success="#4ade80", warning="#fbbf24", danger="#fb7185",
+        sidebar_text="#a79dbf",
+    ),
+    # 22 ── the mourning of a legend
+    "siavash": Theme(
+        key="siavash", name="خونِ سیاوش", subtitle="سرخِ سوگ · Dark",
+        light=False,
+        bg="#120305", sidebar="#0d0203", surface="#1e0709", surface_alt="#2b0b0e",
+        border="#42141a", text="#ffe8e8", muted="#c69b9f",
+        accent="#dc2626", accent_hover="#f87171", accent_text="#170304",
+        success="#4ade80", warning="#fbbf24", danger="#fb7185",
+        sidebar_text="#c0969a",
+    ),
+    # 23 ── Isfahan's turquoise dome
+    "gonbad": Theme(
+        key="gonbad", name="گنبدِ فیروزه", subtitle="فیروزه‌ی اصفهان · Dark",
+        light=False,
+        bg="#03151a", sidebar="#020f13", surface="#07242b", surface_alt="#0a3038",
+        border="#124450", text="#e2fbfc", muted="#8bb6bc",
+        accent="#2dd4bf", accent_hover="#67e8f9", accent_text="#02181c",
+        success="#4ade80", warning="#fbbf24", danger="#fb7185",
+        sidebar_text="#86b1b7",
+    ),
+    # 24 ── a glass of Shiraz
+    "shiraz": Theme(
+        key="shiraz", name="شرابِ شیراز", subtitle="بوردوی کهنه · Dark",
+        light=False,
+        bg="#150510", sidebar="#10030c", surface="#220a1b", surface_alt="#300f26",
+        border="#48163a", text="#ffeaf3", muted="#c39ab2",
+        accent="#be123c", accent_hover="#fb7185", accent_text="#1a0410",
+        success="#4ade80", warning="#fbbf24", danger="#fb7185",
+        sidebar_text="#bd94ac",
+    ),
+    # 25 ── Herat indigo
+    "herat": Theme(
+        key="herat", name="نیلیِ هرات", subtitle="نیلیِ کهن · Dark",
+        light=False,
+        bg="#070b1c", sidebar="#050815", surface="#0d1428", surface_alt="#141d36",
+        border="#202c4d", text="#e8eaff", muted="#98a0c2",
+        accent="#6366f1", accent_hover="#818cf8", accent_text="#050715",
+        success="#4ade80", warning="#fbbf24", danger="#fb7185",
+        sidebar_text="#959dbf",
+    ),
+    # 26 ── northern tea house
+    "chai": Theme(
+        key="chai", name="چایِ شمال", subtitle="کرمِ گرم · Light",
+        light=True,
+        bg="#fdf8f1", sidebar="#f7efe3", surface="#fdfaf5", surface_alt="#f2e6d5",
+        border="#e2d0b8", text="#211709", muted="#7a6a55",
+        accent="#b45309", accent_hover="#d97706", accent_text="#ffffff",
+        success="#15803d", warning="#b45309", danger="#be123c",
+        sidebar_text="#6d5e4a",
+    ),
+    # 27 ── the Caspian shore
+    "khezr": Theme(
+        key="khezr", name="دریای خزر", subtitle="آبیِ ساحلی · Light",
+        light=True,
+        bg="#f5fbff", sidebar="#e8f4fc", surface="#f9fdff", surface_alt="#dcedf9",
+        border="#c3dced", text="#0a1b28", muted="#557084",
+        accent="#0284c7", accent_hover="#0ea5e9", accent_text="#ffffff",
+        success="#15803d", warning="#b45309", danger="#be123c",
+        sidebar_text="#4d6779",
+    ),
+    # 28 ── Hormuz at sunset
+    "hormoz": Theme(
+        key="hormoz", name="غروبِ هرمز", subtitle="مرجان و بنفش · Dark",
+        light=False,
+        bg="#170a12", sidebar="#12070e", surface="#24101d", surface_alt="#331628",
+        border="#4d2038", text="#ffe9f0", muted="#c39aab",
+        accent="#fb7185", accent_hover="#fdba74", accent_text="#1a060c",
+        success="#4ade80", warning="#fbbf24", danger="#fb7185",
+        sidebar_text="#bd96a7",
+    ),
+    # 29 ── Damavand ice
+    "damavand": Theme(
+        key="damavand", name="یخِ دماوند", subtitle="سفیدِ سرد · Light",
+        light=True,
+        bg="#f6fafd", sidebar="#e9f2f9", surface="#fbfdff", surface_alt="#e2eef7",
+        border="#c8dbe9", text="#0d1a24", muted="#58707f",
+        accent="#0891b2", accent_hover="#06b6d4", accent_text="#ffffff",
+        success="#15803d", warning="#b45309", danger="#be123c",
+        sidebar_text="#506876",
+    ),
+    # 30 ── the Sistan wind
+    "sistan": Theme(
+        key="sistan", name="بادِ سیستان", subtitle="خاکستریِ آبی · Dark",
+        light=False,
+        bg="#0a0f14", sidebar="#070b0f", surface="#111920", surface_alt="#18242e",
+        border="#26353f", text="#e6eff5", muted="#8ba0ad",
+        accent="#38bdf8", accent_hover="#7dd3fc", accent_text="#04121a",
+        success="#4ade80", warning="#fbbf24", danger="#fb7185",
+        sidebar_text="#879ca9",
+    ),
+    # 31 ── Judas tree blossom
+    "arghavan": Theme(
+        key="arghavan", name="ارغوان", subtitle="بنفشِ بهاری · Light",
+        light=True,
+        bg="#fdf7fc", sidebar="#f8ecf7", surface="#fdf9fd", surface_alt="#f5e5f4",
+        border="#e6cde4", text="#20101e", muted="#7c6379",
+        accent="#c026d3", accent_hover="#e879f9", accent_text="#ffffff",
+        success="#15803d", warning="#b45309", danger="#be123c",
+        sidebar_text="#6f576c",
+    ),
+    # 32 ── Neyshabur turquoise
+    "neyshabur": Theme(
+        key="neyshabur", name="فیروزهٔ نیشابور", subtitle="فیروزه‌ای روشن · Light",
+        light=True,
+        bg="#f4fcfb", sidebar="#e6f7f5", surface="#f8fdfd", surface_alt="#dcf3f0",
+        border="#bfe4df", text="#0a1f1d", muted="#537874",
+        accent="#0d9488", accent_hover="#14b8a6", accent_text="#ffffff",
+        success="#15803d", warning="#b45309", danger="#be123c",
+        sidebar_text="#4b6e6a",
+    ),
+    # 33 ── desert moonlight
+    "kavir": Theme(
+        key="kavir", name="مهتابِ کویر", subtitle="نقره بر شن · Dark",
+        light=False,
+        bg="#15120d", sidebar="#100e0a", surface="#211c15", surface_alt="#2e271d",
+        border="#453b2c", text="#f6f0e4", muted="#b8ab94",
+        accent="#cbd5e1", accent_hover="#f8fafc", accent_text="#1a1712",
+        success="#4ade80", warning="#fbbf24", danger="#fb7185",
+        sidebar_text="#b3a68f",
+    ),
+    # 34 ── lime over charcoal
+    "zagh": Theme(
+        key="zagh", name="شبِ زاغ", subtitle="خاکستری و لیمو · Dark",
+        light=False,
+        bg="#0c0d0a", sidebar="#090a07", surface="#14160f", surface_alt="#1d2016",
+        border="#2d3223", text="#f1f5e6", muted="#a3ac90",
+        accent="#a3e635", accent_hover="#bef264", accent_text="#0d1206",
+        success="#4ade80", warning="#fbbf24", danger="#fb7185",
+        sidebar_text="#9ea78b",
+    ),
+    # 35 ── spring green
+    "nowruz": Theme(
+        key="nowruz", name="سبزهٔ نوروز", subtitle="سبزِ بهاری · Light",
+        light=True,
+        bg="#f7fdf2", sidebar="#ecf8e3", surface="#fafef6", surface_alt="#e4f4d7",
+        border="#cbe5b5", text="#13200b", muted="#5f7650",
+        accent="#16a34a", accent_hover="#22c55e", accent_text="#ffffff",
+        success="#15803d", warning="#b45309", danger="#be123c",
+        sidebar_text="#55704a",
+    ),
+    # 36 ── Kashan silk
+    "kashan": Theme(
+        key="kashan", name="ابریشمِ کاشان", subtitle="تراکوتای گرم · Light",
+        light=True,
+        bg="#fdf8f4", sidebar="#f9eee6", surface="#fdfaf7", surface_alt="#f6e6da",
+        border="#e8d0c0", text="#241508", muted="#7d6552",
+        accent="#c2410c", accent_hover="#ea580c", accent_text="#ffffff",
+        success="#15803d", warning="#b45309", danger="#be123c",
+        sidebar_text="#6f5a49",
+    ),
+    # 37 ── Alborz snow
+    "alborz": Theme(
+        key="alborz", name="برفِ البرز", subtitle="بنفشِ سرد · Light",
+        light=True,
+        bg="#f8f9ff", sidebar="#eef0fb", surface="#fbfbff", surface_alt="#e7e9f8",
+        border="#d4d7ee", text="#131628", muted="#646a89",
+        accent="#4f46e5", accent_hover="#6366f1", accent_text="#ffffff",
+        success="#15803d", warning="#b45309", danger="#be123c",
+        sidebar_text="#585e7c",
+    ),
+    # 38 ── shepherd's smoke
+    "choopan": Theme(
+        key="choopan", name="دودِ چوپان", subtitle="خزه و دود · Dark",
+        light=False,
+        bg="#0d110e", sidebar="#0a0d0b", surface="#151b16", surface_alt="#1e261f",
+        border="#303b30", text="#eef5ea", muted="#9aab98",
+        accent="#65a30d", accent_hover="#a3e635", accent_text="#0b1205",
+        success="#4ade80", warning="#fbbf24", danger="#fb7185",
+        sidebar_text="#95a693",
+    ),
+    # 39 ── peacock feather
+    "tavous": Theme(
+        key="tavous", name="پرِ طاووس", subtitle="نیلی و ارغوان · Dark",
+        light=False,
+        bg="#080a1a", sidebar="#060813", surface="#111428", surface_alt="#191d36",
+        border="#282e52", text="#eceaff", muted="#9d9fc4",
+        accent="#a78bfa", accent_hover="#c4b5fd", accent_text="#0b0618",
+        success="#4ade80", warning="#fbbf24", danger="#fb7185",
+        sidebar_text="#989ac0",
+    ),
+    # 40 ── Awraman forest night
+    "ouraman": Theme(
+        key="ouraman", name="شبِ اورامان", subtitle="جنگل و زر · Dark",
+        light=False,
+        bg="#08120c", sidebar="#060e09", surface="#0e1d14", surface_alt="#14281c",
+        border="#1f3a28", text="#edf7ee", muted="#8fb39b",
+        accent="#fbbf24", accent_hover="#fcd34d", accent_text="#0f1305",
+        success="#4ade80", warning="#fbbf24", danger="#fb7185",
+        sidebar_text="#8aae96",
+    ),
 }
 
-THEME_ORDER = ["mocha", "sky", "crimson", "amoled", "liberty",
-               "gold", "lotus", "moonlight", "saffron", "gulf",
-               "sapphire", "anaar", "pistachio", "copper", "orchid",
-               "ember", "jade", "obsidian", "rose", "mint"]
-
-# Fonts offered in Settings. First entry is the shipped default.
-FONTS = [
-    "JetBrains Mono", "Cascadia Code", "Fira Code", "Consolas",
-    "Inter", "Segoe UI", "Segoe UI Variable Text", "Tahoma",
-    "Vazirmatn", "Vazir", "Sahel", "Estedad", "Noto Sans", "Noto Naskh Arabic",
+# Grouped, not shuffled: every light palette first, every dark one after, so
+# the gallery reads as two shelves instead of a mixed pile.
+THEME_ORDER = [
+    # ── light
+    "sky", "damavand", "khezr", "neyshabur", "mint", "jade", "nowruz",
+    "pistachio", "alborz", "orchid", "arghavan", "rose", "chai", "kashan",
+    # ── dark
+    "mocha", "crimson", "anaar", "shiraz", "lotus", "hormoz", "yalda",
+    "siavash", "gold", "saffron", "copper", "ember", "liberty", "gonbad",
+    "gulf", "obsidian", "ouraman", "choopan", "zagh", "moonlight", "sistan",
+    "sapphire", "herat", "tavous", "kavir", "amoled",
 ]
-DEFAULT_FONT = "JetBrains Mono"
+
+# Fonts offered in Settings. First entry is the shipped default: a normal
+# desktop UI face, not a monospace one. Code-ish faces stay available.
+FONTS = [
+    "Segoe UI", "Segoe UI Variable Text", "Inter", "Noto Sans", "Tahoma",
+    "Cascadia Code", "JetBrains Mono", "Fira Code", "Consolas",
+    "Vazirmatn", "Vazir", "Sahel", "Estedad", "Noto Naskh Arabic",
+]
+DEFAULT_FONT = "Segoe UI"
 
 # Families tried after the chosen one, so CJK and Persian glyphs still resolve.
 FONT_FALLBACK = ["Vazirmatn", "Segoe UI", "Tahoma", "Noto Sans", "Inter"]
