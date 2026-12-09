@@ -121,6 +121,21 @@ class SpotifyTrackListTests(unittest.TestCase):
         self.assertEqual(rows[0]["thumbnail"], "https://i.scdn.co/image/playlist.jpg")
 
 
+class SpotifyTrackPageTests(unittest.TestCase):
+    def test_a_track_page_lists_its_artists(self):
+        entity = {
+            "type": "track",
+            "name": "castles",
+            "artists": [{"name": "Lil Peep"}, {"name": "Lil Tracy"}],
+            "duration": 189000,
+        }
+        with mock.patch.object(spotify, "embed_entity", return_value=entity):
+            row = spotify._track_page_row("dddd4444eeee5555ffff66", None, 5.0)
+        self.assertEqual(row["title"], "castles")
+        self.assertEqual(row["artists"], "Lil Peep, Lil Tracy")
+        self.assertEqual(spotify.query_for(row), "Lil Peep, Lil Tracy castles")
+
+
 class SpotifyCollectionTests(unittest.TestCase):
     def _session(self, pages):
         session = mock.MagicMock()
@@ -144,6 +159,29 @@ class SpotifyCollectionTests(unittest.TestCase):
         self.assertEqual(data["name"], "Late Night Drive")
         self.assertEqual(len(data["tracks"]), 2)
         self.assertEqual(data["span"], "2 songs")
+
+    def test_the_songs_past_row_100_are_added(self):
+        payload = json.loads(json.dumps(PLAYLIST_PAYLOAD))
+        payload["props"]["pageProps"]["state"]["settings"] = {
+            "session": {"accessToken": "anonymous-token"}}
+        new_id = "gggg7777hhhh8888iiii99"
+        spclient = {"length": 3, "contents": {"items": [
+            {"uri": "spotify:track:dddd4444eeee5555ffff66"},
+            {"uri": "spotify:track:" + new_id},
+            {"uri": "spotify:track:aaaa1111bbbb2222cccc33"},
+        ]}}
+        session = self._session({
+            "oembed": FakeResponse(json.dumps({"title": "Late Night Drive"})),
+            "embed/playlist": FakeResponse(_page(payload)),
+            "spclient": FakeResponse(json.dumps(spclient)),
+            "embed/track": FakeResponse(_page(TRACK_PAYLOAD)),
+        })
+        with mock.patch.object(spotify, "_session", return_value=session):
+            data = spotify.collection("https://open.spotify.com/playlist/37i9dQZF1DXcBWIGoYBM5M")
+        self.assertEqual(data["span"], "3 songs")
+        self.assertEqual([t["title"] for t in data["tracks"]],
+                         ["Nightcall", "Never Gonna Give You Up", "Midnight City"])
+        self.assertEqual(data["tracks"][1]["artists"], "Rick Astley")
 
     def test_country_block_is_one_readable_sentence(self):
         session = self._session({

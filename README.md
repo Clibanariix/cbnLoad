@@ -13,7 +13,7 @@ Go to the [Releases page](https://github.com/Clibanariix/cbnLoad/releases/latest
 and take this file:
 
 ```
-cbnLoad-Setup-4.1.0.exe
+cbnLoad-Setup-4.1.1.exe
 ```
 
 It is one file, about 87 MB. You do not need a Python install and you do not
@@ -21,7 +21,7 @@ need admin rights.
 
 ## Install
 
-1. Double-click `cbnLoad-Setup-4.1.0.exe`.
+1. Double-click `cbnLoad-Setup-4.1.1.exe`.
 2. Choose the folder. The default is `%LOCALAPPDATA%\Programs\cbnLoad`.
 3. Press **Install**.
 
@@ -31,7 +31,7 @@ list or run `uninstall.exe` in the install folder.
 You can also install without the window. This is useful for a script or a test:
 
 ```
-cbnLoad-Setup-4.1.0.exe --silent --dir "D:\Apps\cbnLoad"
+cbnLoad-Setup-4.1.1.exe --silent --dir "D:\Apps\cbnLoad"
 "D:\Apps\cbnLoad\uninstall.exe" /S
 ```
 
@@ -53,7 +53,8 @@ an album, a playlist or an artist page. Spotify sound is sealed with DRM, so
 the app does not touch the stream. It takes the name, artists, length and cover
 of each song, finds the same song on YouTube, and downloads the audio from
 there. **New download** queues the whole link; **Pick from playlist** shows
-every song so you can pick the ones you want.
+every song so you can pick the ones you want. A playlist longer than 100 songs
+comes back whole: the app reads the rest from Spotify's own playlist feed.
 
 **SoundCloud.** A track, an artist page or a set works directly through the
 media engine. A music link always takes the audio route, because these sites
@@ -105,7 +106,7 @@ and `PATH`. If it is not found, set the folder in **Settings → Tools**.
 
 ```
 python tools/build_app.py          # dist/v4/app/cbnLoad/   the app folder
-python tools/build_installer.py    # dist/v4/cbnLoad-Setup-4.1.0.exe
+python tools/build_installer.py    # dist/v4/cbnLoad-Setup-4.1.1.exe
 python tools/render_installer.py   # build/preview/*.png    offline preview
 ```
 
@@ -144,7 +145,7 @@ tools/                build scripts, logo script, offline preview
 ## Tests
 
 ```
-python -m unittest discover -s tests -v     # 50 tests
+python -m unittest discover -s tests -v     # 63 tests
 ```
 
 The suite starts local HTTP servers. It proves that a multi-part file arrives
@@ -188,14 +189,14 @@ yt-dlp and passes ffprobe.
 بروید و این فایل را بردارید:
 
 ```
-cbnLoad-Setup-4.1.0.exe
+cbnLoad-Setup-4.1.1.exe
 ```
 
 یک فایل است، حدود ۸۷ مگابایت. نه پایتون لازم دارید و نه دسترسی ادمین.
 
 ## نصب
 
-۱. روی `cbnLoad-Setup-4.1.0.exe` دو بار کلیک کنید.
+۱. روی `cbnLoad-Setup-4.1.1.exe` دو بار کلیک کنید.
 ۲. مسیر نصب را انتخاب کنید. مسیر پیش‌فرض
 `%LOCALAPPDATA%\Programs\cbnLoad` است.
 ۳. دکمهٔ **نصب** را بزنید.
@@ -206,7 +207,7 @@ cbnLoad-Setup-4.1.0.exe
 نصب بدون پنجره هم ممکن است. این برای اسکریپت و تست خوب است:
 
 ```
-cbnLoad-Setup-4.1.0.exe --silent --dir "D:\Apps\cbnLoad"
+cbnLoad-Setup-4.1.1.exe --silent --dir "D:\Apps\cbnLoad"
 "D:\Apps\cbnLoad\uninstall.exe" /S
 ```
 
@@ -222,7 +223,8 @@ cbnLoad-Setup-4.1.0.exe --silent --dir "D:\Apps\cbnLoad"
 است، پس برنامه به خود استریم دست نمی‌زند. نام، خواننده، مدت و کاور هر آهنگ را
 می‌خواند، همان آهنگ را در یوتیوب پیدا می‌کند و صدا را از آنجا می‌گیرد. دکمهٔ
 **دانلود جدید** کل لینک را به صف می‌گذارد و دکمهٔ **انتخاب از پلی‌لیست** همهٔ
-آهنگ‌ها را نشان می‌دهد تا خودتان انتخاب کنید.
+آهنگ‌ها را نشان می‌دهد تا خودتان انتخاب کنید. پلی‌لیستی که بیشتر از ۱۰۰ آهنگ
+دارد هم کامل خوانده می‌شود؛ بقیهٔ آهنگ‌ها از فهرست خود اسپاتیفای می‌آید.
 
 **ساندکلاد.** آهنگ، صفحهٔ خواننده و ست مستقیماً با موتور رسانه کار می‌کنند.
 لینک موسیقی همیشه مسیر صدا را می‌رود، چون این سایت‌ها ویدیو ندارند.
@@ -275,7 +277,7 @@ python run.py
 
 ```
 python tools/build_app.py          # پوشهٔ برنامه در dist/v4/app/cbnLoad/
-python tools/build_installer.py    # فایل dist/v4/cbnLoad-Setup-4.1.0.exe
+python tools/build_installer.py    # فایل dist/v4/cbnLoad-Setup-4.1.1.exe
 python tools/render_installer.py   # پیش‌نمایش بی‌صفحه در build/preview/
 ```
 
@@ -292,7 +294,7 @@ python tools/render_installer.py   # پیش‌نمایش بی‌صفحه در bu
 ## تست
 
 ```
-python -m unittest discover -s tests -v     # ۵۰ تست
+python -m unittest discover -s tests -v     # ۶۳ تست
 ```
 
 تست‌ها سرور HTTP محلی بالا می‌آورند. ثابت می‌کنند فایل چندبخشی بایت‌به‌بایت

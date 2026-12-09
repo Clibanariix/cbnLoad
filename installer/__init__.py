@@ -3,7 +3,7 @@
 import os
 import sys
 
-SETUP_VERSION = "4.1.0"
+SETUP_VERSION = "4.1.1"
 __version__ = SETUP_VERSION
 
 

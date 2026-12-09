@@ -6,10 +6,13 @@ and turns every song into a YouTube search. The media engine downloads the
 matching track from there. One track, an album, a playlist and an artist page
 all go through the same reader.
 
-The metadata comes from two places, in this order:
+The metadata comes from three places, in this order:
 
-1. the embed page, which carries the whole track list as JSON;
-2. the oEmbed answer, which carries only the link's own title.
+1. the embed page, which carries the track list as JSON and an anonymous
+   access token;
+2. Spotify's playlist service, which lists every song of a playlist — the
+   embed page stops at 100;
+3. the oEmbed answer, which carries only the link's own title.
 
 The embed page is the one that matters for a playlist, and it is also the one
 Spotify refuses to answer from some networks ("not available in your country").
@@ -46,6 +49,15 @@ _URI_RE = re.compile(r"^spotify:(track|album|playlist|artist):([A-Za-z0-9]{16,})
 _NEXT_DATA_RE = re.compile(
     r'<script id="__NEXT_DATA__" type="application/json">(.*?)</script>', re.DOTALL
 )
+
+#: Spotify's own playlist service. It answers the full song list, past the 100
+#: rows the embed page shows, when it is asked with the embed page's token.
+_SPCLIENT_URL = "https://spclient.wg.spotify.com/playlist/v2/playlist/{spotify_id}"
+
+#: How many song pages to read at the same time when a playlist is longer than
+#: the embed page list. A page is small JSON, but five at a time keeps Spotify
+#: from answering 429.
+_MISSING_WORKERS = 5
 
 _GEO_NOTE = (
     "Spotify did not send the song list for this link. Spotify blocks the "
@@ -140,6 +152,17 @@ def embed_entity(kind: str, spotify_id: str, proxies: Optional[dict] = None,
 
     Raises :class:`SpotifyError` when the page is blocked or empty.
     """
+    return embed_page(kind, spotify_id, proxies, timeout)["entity"]
+
+
+def embed_page(kind: str, spotify_id: str, proxies: Optional[dict] = None,
+               timeout: float = 20.0) -> Dict[str, Any]:
+    """The embed page as ``{"entity": {...}, "token": "..."}``.
+
+    The page also carries a short-lived anonymous access token. The playlist
+    service accepts it, which is how the songs past row 100 are found.
+    Raises :class:`SpotifyError` when the page is blocked or empty.
+    """
     session = _session(proxies)
     page_url = f"https://open.spotify.com/embed/{kind}/{spotify_id}"
     try:
@@ -172,7 +195,9 @@ def embed_entity(kind: str, spotify_id: str, proxies: Optional[dict] = None,
     entity = ((state.get("data") or {}).get("entity")) or {}
     if not entity:
         raise SpotifyError(_GEO_NOTE)
-    return entity
+    session_info = ((state.get("settings") or {}).get("session") or {})
+    token = str(session_info.get("accessToken") or "")
+    return {"entity": entity, "token": token}
 
 
 def _cover_of(value: Any) -> str:
@@ -280,6 +305,93 @@ def european_query(text: str) -> str:
     return cleaned[:180]
 
 
+def playlist_members(session, token: str, spotify_id: str,
+                     timeout: float = 20.0) -> List[str]:
+    """Every song id of a playlist, in the list's own order.
+
+    The embed page stops at 100 rows. Spotify's playlist service does not, and
+    it takes the anonymous token from that same page. An empty list means the
+    service said no, and the caller keeps the 100 rows it already has.
+    """
+    if not token:
+        return []
+    url = _SPCLIENT_URL.format(spotify_id=spotify_id)
+    headers = {
+        "Authorization": f"Bearer {token}",
+        "Accept": "application/json",
+        "app-platform": "WebPlayer",
+    }
+    try:
+        resp = session.get(url, headers=headers, timeout=timeout)
+        if resp.status_code != 200:
+            return []
+        data = resp.json() or {}
+    except Exception:  # noqa: BLE001
+        return []
+    items = (data.get("contents") or {}).get("items") or []
+    ids: List[str] = []
+    for item in items:
+        if not isinstance(item, dict):
+            continue
+        uri = str(item.get("uri") or "")
+        if uri.startswith("spotify:track:"):
+            ids.append(uri.rsplit(":", 1)[-1])
+    return ids
+
+
+def _track_page_row(track_id: str, proxies: Optional[dict],
+                    timeout: float) -> Optional[Dict[str, Any]]:
+    """One song, read from its own embed page. ``None`` when the page fails."""
+    try:
+        entity = embed_entity("track", track_id, proxies, timeout)
+    except Exception:  # noqa: BLE001
+        return None
+    rows = _tracks_from_entity(entity)
+    row = rows[0] if rows else None
+    if row is None:
+        title = str(entity.get("name") or entity.get("title") or "").strip()
+        if not title:
+            return None
+        row = {
+            "title": title,
+            # A track page carries the artists as a list of objects; a
+            # playlist row carries them as the subtitle line.
+            "artists": _names(entity.get("subtitle") or entity.get("artists")),
+            "duration": _milliseconds(entity.get("duration")),
+            "cover": _cover_of(entity.get("coverArt")),
+        }
+    row["spotify_id"] = track_id
+    return row
+
+
+def _whole_playlist(session, token: str, spotify_id: str,
+                    tracks: List[Dict[str, Any]], cover: str,
+                    proxies: Optional[dict], timeout: float,
+                    limit: int) -> List[Dict[str, Any]]:
+    """Put the songs that sit past the embed page's 100 rows in their place."""
+    ids = playlist_members(session, token, spotify_id, timeout)
+    if not ids:
+        return tracks
+    room = limit if limit and limit > 0 else len(ids)
+    by_id = {t.get("spotify_id"): t for t in tracks if t.get("spotify_id")}
+    missing = [i for i in ids if i not in by_id][:room]
+    if missing:
+        from concurrent.futures import ThreadPoolExecutor
+        workers = max(1, min(_MISSING_WORKERS, len(missing)))
+        with ThreadPoolExecutor(max_workers=workers) as pool:
+            rows = list(pool.map(lambda tid: _track_page_row(tid, proxies, timeout),
+                                 missing))
+        for track_id, row in zip(missing, rows):
+            if not row:
+                continue
+            if not row.get("cover"):
+                row["cover"] = cover
+            by_id[track_id] = row
+    ordered = [by_id[i] for i in ids if i in by_id]
+    known = set(ids)
+    return ordered + [t for t in tracks if t.get("spotify_id") not in known]
+
+
 def collection(url: str, proxies: Optional[dict] = None, timeout: float = 20.0,
                limit: int = 500) -> Dict[str, Any]:
     """Read a Spotify link into a plain dict.
@@ -295,7 +407,7 @@ def collection(url: str, proxies: Optional[dict] = None, timeout: float = 20.0,
     cover = str(oembed.get("thumbnail_url") or "")
 
     try:
-        entity = embed_entity(kind, spotify_id, proxies, timeout)
+        page = embed_page(kind, spotify_id, proxies, timeout)
     except SpotifyError:
         # A single track can still be found from the oEmbed title alone; a
         # playlist cannot, because Spotify never lists its songs outside the
@@ -311,6 +423,8 @@ def collection(url: str, proxies: Optional[dict] = None, timeout: float = 20.0,
                         "cover": cover, "spotify_id": spotify_id}],
             "link": canonical,
         }
+    entity = page.get("entity") or {}
+    token = str(page.get("token") or "")
 
     if not name:
         name = str(entity.get("name") or entity.get("title") or "").strip()
@@ -331,6 +445,10 @@ def collection(url: str, proxies: Optional[dict] = None, timeout: float = 20.0,
             "This Spotify link holds no songs that can be downloaded. "
             "Try a single track, an album or a playlist."
         )
+
+    if kind == "playlist":
+        tracks = _whole_playlist(session, token, spotify_id, tracks, cover,
+                                 proxies, timeout, limit)
 
     if limit and len(tracks) > limit:
         tracks = tracks[:limit]
@@ -403,6 +521,7 @@ def playlist_entries(data: Dict[str, Any]) -> List[Dict[str, Any]]:
 
 __all__ = [
     "SPOTIFY_HOSTS", "SpotifyError", "is_spotify", "parse", "collection",
-    "embed_entity", "query_for", "search_url", "first_match",
+    "embed_entity", "embed_page", "playlist_members", "query_for", "search_url",
+    "first_match",
     "playlist_entries",
 ]
