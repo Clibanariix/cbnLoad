@@ -22,6 +22,7 @@ from PySide6.QtWidgets import (
 )
 
 from installer import SETUP_VERSION, base_dir, theme
+from installer.ffmpeg_step import install_ffmpeg
 from installer.install_logic import (
     APP_NAME, InstallError, Plan, default_dir, install, launch,
 )
@@ -55,6 +56,27 @@ class InstallWorker(QThread):
             self.finished_ok.emit(False, f"{exc.__class__.__name__}: {exc}")
         else:
             self.finished_ok.emit(True, "")
+
+
+class FfmpegWorker(QThread):
+    """Runs only when the user ticked the box on the finish page."""
+
+    progressed = Signal(float, str)
+    finished_ok = Signal(bool, str)
+
+    def __init__(self, target) -> None:
+        super().__init__()
+        self._target = target
+
+    def run(self) -> None:  # noqa: D401 (Qt entry point)
+        try:
+            ok, reason = install_ffmpeg(
+                self._target,
+                progress=lambda value, text: self.progressed.emit(value, text))
+        except Exception:  # a blocked download must not kill the window
+            self.finished_ok.emit(False, "download")
+        else:
+            self.finished_ok.emit(ok, reason)
 
 
 class TitleBar(QWidget):
@@ -112,6 +134,8 @@ class InstallerWindow(QWidget):
         self.setFixedSize(900, 616)
 
         self._worker: InstallWorker | None = None
+        self._ffmpeg_worker: FfmpegWorker | None = None
+        self._ffmpeg_tried = False
         self._installed = False
         self._target = default_dir()
         self._install_after = launch_after
@@ -264,7 +288,7 @@ class InstallerWindow(QWidget):
             else:
                 self._goto(self._index + 1)
         elif self._index == FINISH:
-            self._close_and_maybe_launch()
+            self._finish_pressed()
 
     def _shake(self) -> None:
         origin = self.pos()
@@ -332,6 +356,40 @@ class InstallerWindow(QWidget):
 
         threading.Thread(target=play, daemon=True).start()
 
+    def _finish_pressed(self) -> None:
+        """The button asks first, then closes — never installs without the tick."""
+        if not self._installed or self._ffmpeg_tried or not self.finish.wants_ffmpeg():
+            self._close_and_maybe_launch()
+            return
+        self._start_ffmpeg()
+
+    def _start_ffmpeg(self) -> None:
+        self._ffmpeg_tried = True
+        self.finish.set_ffmpeg_busy(True)
+        self.finish.set_ffmpeg_status(theme.STRINGS["ffmpeg_working"], "")
+        self.primary.setEnabled(False)
+        self.primary.setText(theme.STRINGS["ffmpeg_working"])
+        self.back.setEnabled(False)
+        self._ffmpeg_worker = FfmpegWorker(self._target)
+        self._ffmpeg_worker.progressed.connect(self._ffmpeg_progress)
+        self._ffmpeg_worker.finished_ok.connect(self._ffmpeg_done)
+        self._ffmpeg_worker.start()
+
+    def _ffmpeg_progress(self, fraction: float, text: str) -> None:
+        percent = int(max(0.0, min(1.0, fraction)) * 100)
+        self.finish.set_ffmpeg_status(f"{text} {percent}%".strip(), "")
+
+    def _ffmpeg_done(self, ok: bool, reason: str) -> None:
+        self.finish.set_ffmpeg_busy(False)
+        self.primary.setEnabled(True)
+        self.back.setEnabled(True)
+        self.primary.setText(theme.STRINGS["finish"])
+        if ok:
+            self.finish.set_ffmpeg_status(theme.STRINGS["ffmpeg_done"], "ok")
+            QTimer.singleShot(900, self._close_and_maybe_launch)
+        else:
+            self.finish.set_ffmpeg_status(theme.STRINGS["ffmpeg_failed"], "error")
+
     def _close_and_maybe_launch(self) -> None:
         if self._installed and self._install_after:
             launch(self._target)
@@ -348,6 +406,9 @@ class InstallerWindow(QWidget):
 
     def closeEvent(self, event) -> None:  # noqa: N802
         if self._worker is not None and self._worker.isRunning():
+            event.ignore()
+            return
+        if self._ffmpeg_worker is not None and self._ffmpeg_worker.isRunning():
             event.ignore()
             return
         super().closeEvent(event)

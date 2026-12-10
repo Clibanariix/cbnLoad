@@ -13,7 +13,7 @@ Go to the [Releases page](https://github.com/Clibanariix/cbnLoad/releases/latest
 and take this file:
 
 ```
-cbnLoad-Setup-4.2.0.exe
+cbnLoad-Setup-4.2.1.exe
 ```
 
 It is one file, about 87 MB. You do not need a Python install and you do not
@@ -21,9 +21,13 @@ need admin rights.
 
 ## Install
 
-1. Double-click `cbnLoad-Setup-4.2.0.exe`.
+1. Double-click `cbnLoad-Setup-4.2.1.exe`.
 2. Choose the folder. The default is `%LOCALAPPDATA%\Programs\cbnLoad`.
 3. Press **Install**.
+4. If FFmpeg is not on the computer, the last page offers to install it and
+   waits for your tick. With the tick on, the setup tries `winget` first and
+   downloads the official build from gyan.dev when that fails. Clear the tick
+   to skip it: direct file downloads work without FFmpeg.
 
 Windows then lists cbnLoad in **Settings → Apps**. To remove the app, use that
 list or run `uninstall.exe` in the install folder.
@@ -31,7 +35,7 @@ list or run `uninstall.exe` in the install folder.
 You can also install without the window. This is useful for a script or a test:
 
 ```
-cbnLoad-Setup-4.2.0.exe --silent --dir "D:\Apps\cbnLoad"
+cbnLoad-Setup-4.2.1.exe --silent --dir "D:\Apps\cbnLoad"
 "D:\Apps\cbnLoad\uninstall.exe" /S
 ```
 
@@ -112,7 +116,7 @@ and `PATH`. If it is not found, set the folder in **Settings → Tools**.
 
 ```
 python tools/build_app.py          # dist/v4/app/cbnLoad/   the app folder
-python tools/build_installer.py    # dist/v4/cbnLoad-Setup-4.2.0.exe
+python tools/build_installer.py    # dist/v4/cbnLoad-Setup-4.2.1.exe
 python tools/render_installer.py   # build/preview/*.png    offline preview
 ```
 
@@ -195,17 +199,21 @@ yt-dlp and passes ffprobe.
 بروید و این فایل را بردارید:
 
 ```
-cbnLoad-Setup-4.2.0.exe
+cbnLoad-Setup-4.2.1.exe
 ```
 
 یک فایل است، حدود ۸۷ مگابایت. نه پایتون لازم دارید و نه دسترسی ادمین.
 
 ## نصب
 
-۱. روی `cbnLoad-Setup-4.2.0.exe` دو بار کلیک کنید.
+۱. روی `cbnLoad-Setup-4.2.1.exe` دو بار کلیک کنید.
 ۲. مسیر نصب را انتخاب کنید. مسیر پیش‌فرض
 `%LOCALAPPDATA%\Programs\cbnLoad` است.
 ۳. دکمهٔ **نصب** را بزنید.
+۴. اگر FFmpeg روی کامپیوتر نباشد، صفحهٔ آخر نصبش را پیشنهاد می‌دهد و اول
+می‌پرسد. با تیک روشن، اول `winget` امتحان می‌شود و اگر نشد نسخهٔ رسمی از
+gyan.dev دانلود می‌شود. برای رد کردن، تیک را بردارید؛ دانلود فایل‌های معمولی
+بدون FFmpeg هم کار می‌کند.
 
 بعد از نصب، ویندوز برنامه را در **Settings → Apps** نشان می‌دهد. برای حذف،
 از همان فهرست استفاده کنید یا `uninstall.exe` را داخل پوشهٔ نصب اجرا کنید.
@@ -213,7 +221,7 @@ cbnLoad-Setup-4.2.0.exe
 نصب بدون پنجره هم ممکن است. این برای اسکریپت و تست خوب است:
 
 ```
-cbnLoad-Setup-4.2.0.exe --silent --dir "D:\Apps\cbnLoad"
+cbnLoad-Setup-4.2.1.exe --silent --dir "D:\Apps\cbnLoad"
 "D:\Apps\cbnLoad\uninstall.exe" /S
 ```
 
@@ -289,7 +297,7 @@ python run.py
 
 ```
 python tools/build_app.py          # پوشهٔ برنامه در dist/v4/app/cbnLoad/
-python tools/build_installer.py    # فایل dist/v4/cbnLoad-Setup-4.2.0.exe
+python tools/build_installer.py    # فایل dist/v4/cbnLoad-Setup-4.2.1.exe
 python tools/render_installer.py   # پیش‌نمایش بی‌صفحه در build/preview/
 ```
 

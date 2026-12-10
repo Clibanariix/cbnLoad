@@ -12,6 +12,7 @@ from PySide6.QtWidgets import (
 )
 
 from . import theme
+from .ffmpeg_step import find_ffmpeg
 from .widgets import OptionRow, StepRing, StepRow, font
 
 
@@ -324,5 +325,43 @@ class FinishPage(Page):
         self.body.addLayout(self.tips)
         self.body.addStretch(1)
 
+        # FFmpeg is a separate program. Ask here, once, and never install it
+        # without the tick. The card stays hidden when the computer has it.
+        self.ffmpeg_card = QFrame()
+        self.ffmpeg_card.setObjectName("card")
+        card = QVBoxLayout(self.ffmpeg_card)
+        card.setContentsMargins(0, 0, 0, 0)
+        card.setSpacing(0)
+        self.ffmpeg_row = OptionRow(theme.STRINGS["opt_ffmpeg"],
+                                    theme.STRINGS["opt_ffmpeg_sub"], True)
+        card.addWidget(self.ffmpeg_row)
+        self.ffmpeg_status = _label("", "small")
+        self.ffmpeg_status.setContentsMargins(20, 0, 20, 12)
+        card.addWidget(self.ffmpeg_status)
+        self.ffmpeg_card.setVisible(False)
+        self.body.addWidget(self.ffmpeg_card)
+        self._ffmpeg_offered = False
+
     def set_target(self, path: Path) -> None:
         self.path_label.setText(f"مسیر نصب: {path}")
+        self._refresh_ffmpeg(path)
+
+    def _refresh_ffmpeg(self, path: Path) -> None:
+        self._ffmpeg_offered = find_ffmpeg(path) is None
+        self.ffmpeg_row.switch.setChecked(True)
+        self.ffmpeg_card.setVisible(self._ffmpeg_offered)
+        self.set_ffmpeg_status(theme.STRINGS["ffmpeg_skip"] if self._ffmpeg_offered else "",
+                               "")
+
+    def wants_ffmpeg(self) -> bool:
+        return self._ffmpeg_offered and self.ffmpeg_row.isChecked()
+
+    def set_ffmpeg_status(self, text: str, kind: str = "") -> None:
+        self.ffmpeg_status.setText(
+            f'<div dir="rtl" style="line-height:160%">{escape(text)}</div>' if text else "")
+        colour = theme.PINK if kind == "error" else theme.CYAN if kind == "ok" else theme.DIM
+        self.ffmpeg_status.setStyleSheet(f"color: {colour}; font-size: 11px;")
+
+    def set_ffmpeg_busy(self, busy: bool) -> None:
+        self.ffmpeg_row.setEnabled(not busy)
+        self.ffmpeg_row.switch.setEnabled(not busy)

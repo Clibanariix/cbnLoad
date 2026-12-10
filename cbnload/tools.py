@@ -6,6 +6,7 @@ import json
 import os
 import shutil
 import subprocess
+import sys
 from typing import Optional, Tuple
 
 from .logger import log
@@ -16,10 +17,20 @@ _DEFAULT_FFMPEG = (
 )
 
 
+def _bundle_dirs() -> list[str]:
+    """FFmpeg that the setup wrote inside the app folder (no admin rights)."""
+    if getattr(sys, "frozen", False):
+        base = os.path.dirname(sys.executable)
+    else:
+        base = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
+    return [os.path.join(base, "ffmpeg", "bin"), os.path.join(base, "ffmpeg")]
+
+
 def _candidates(configured: str) -> list[str]:
     out: list[str] = []
     if configured:
         out.append(configured)
+    out.extend(_bundle_dirs())
     out.append(_DEFAULT_FFMPEG)
     for root in (os.environ.get("ProgramFiles", ""), os.environ.get("ProgramFiles(x86)", ""),
                  os.environ.get("LOCALAPPDATA", "")):
