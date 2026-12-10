@@ -194,7 +194,7 @@ def logo_icon(theme: Theme, size: int = 64) -> QIcon:
 
 
 def write_brand_files(theme: Theme, png_path: str, ico_path: str) -> None:
-    """Render the mark to disk (used by tools/build_assets.py)."""
+    """Render the mark to disk (used by tools/build_brand.py)."""
     from PySide6.QtGui import QImage
     image = QImage(512, 512, QImage.Format_ARGB32)
     image.fill(Qt.transparent)
